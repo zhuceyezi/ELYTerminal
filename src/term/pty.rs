@@ -24,7 +24,7 @@ use super::{
     mouse::MouseMode,
     notify::Ask,
     status::{Holder, Status},
-    tap::Tapped,
+    tap::{Tapped, Wake},
 };
 use crate::settings::{CursorStyle, Settings};
 
@@ -35,6 +35,8 @@ pub enum PtyEvent {
     /// A folder, and the host it lies on when another.
     Folder(PathBuf, Option<String>),
     Mouse(MouseMode),
+    /// The parser met a Reset input modes the view asked for.
+    ModesReset,
     /// An OSC 133 mark, and who held the terminal then.
     Mark(Mark, Holder),
     /// OSC 7501 status, with the group holding the terminal then.
@@ -90,6 +92,8 @@ pub struct Pty {
     pub quote: Quote,
     /// Its kitty graphics: the parser writes them, the view draws.
     pub graphics: Arc<Mutex<Shared>>,
+    /// Asks the tap's next read to carry Reset input modes.
+    pub(super) wake: Arc<Wake>,
     notifier: Notifier,
     #[cfg(unix)]
     master: std::fs::File,
@@ -182,13 +186,12 @@ pub fn spawn(
         launch.program,
         launch.cwd.display()
     );
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let (mut pty, events) = run(raw, pid, launch.quote, size, cell, config)?;
-    #[cfg(target_os = "macos")]
-    {
-        pty.login = launch.program.is_none();
-    }
-    Ok((pty, events))
+    let login = cfg!(target_os = "macos") && launch.program.is_none();
+    // Command ends reset only where the session starts an interactive shell, not `-e ssh`.
+    let shell = launch.reports
+        || (launch.program.as_ref())
+            .is_none_or(|(program, args)| super::shell::starts(program, args));
+    run(raw, pid, (launch.quote, login, shell), size, cell, config)
 }
 
 /// A session Windows handed over: its program and its folder unknown, home stands for both.
@@ -222,7 +225,7 @@ pub fn adopt(
     let (mut pty, events) = run(
         raw,
         pid,
-        launch.quote,
+        (launch.quote, false, false),
         fit(80, 24, (8, 16)),
         (8, 16),
         config,
@@ -231,11 +234,12 @@ pub fn adopt(
     Ok((pty, events, launch))
 }
 
-/// Runs the grid and its event loop on a started pty.
+/// Runs the grid and its event loop on a started pty; `login` names the tap's shell on Unix, `shell` whether it is one.
+#[cfg_attr(windows, allow(unused_variables))]
 fn run(
     raw: Raw,
     pid: u32,
-    quote: Quote,
+    (quote, login, shell): (Quote, bool, bool),
     size: WindowSize,
     cell: (u16, u16),
     config: Config,
@@ -255,11 +259,17 @@ fn run(
     let shared = graphics.shared();
     term.set_graphics(Box::new(graphics));
     let term = Arc::new(FairMutex::new(term));
-    let tapped = Tapped::new(raw, sender, pid);
+    let wake = Arc::new(
+        Wake::new().map_err(|error| anyhow::anyhow!("pty {pid}: no wake for resets: {error}"))?,
+    );
+    let tapped = Tapped::new(raw, sender, pid, wake.clone()).started(shell);
     #[cfg(unix)]
-    let tapped = tapped.holding(master.try_clone().map_err(|error| {
-        anyhow::anyhow!("pty {pid}: no copy of the master for the tap: {error}")
-    })?);
+    let tapped = tapped.holding(
+        master.try_clone().map_err(|error| {
+            anyhow::anyhow!("pty {pid}: no copy of the master for the tap: {error}")
+        })?,
+        login,
+    );
     let event_loop = EventLoop::new(term.clone(), listener, tapped, true, false)?;
     let notifier = Notifier(event_loop.channel());
     event_loop.spawn();
@@ -269,11 +279,12 @@ fn run(
             pid,
             quote,
             graphics: shared,
+            wake,
             notifier,
             #[cfg(unix)]
             master,
             #[cfg(target_os = "macos")]
-            login: false,
+            login,
             #[cfg(windows)]
             launcher: None,
         },
@@ -454,6 +465,8 @@ pub fn fit(columns: usize, lines: usize, cell: (u16, u16)) -> WindowSize {
     }
 }
 
+#[cfg(all(test, unix))]
+mod resets;
 #[cfg(all(test, unix))]
 mod tests;
 

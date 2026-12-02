@@ -15,6 +15,13 @@ use crate::{
 };
 
 impl Workspace {
+    /// Shows the next session, or the one before, round the ends.
+    pub(super) fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.sessions.len();
+        let by = if forward { 1 } else { count - 1 };
+        self.select((self.active + by) % count, window, cx);
+    }
+
     /// A session of the set shell, where Start in says.
     pub(super) fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(start) = self.start_in(cx) else {

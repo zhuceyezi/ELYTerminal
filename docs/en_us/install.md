@@ -25,6 +25,26 @@ Install a newer package the same way to update. To remove it, use
 `sudo apt remove elyterminal` or `sudo dnf remove elyterminal`.
 Package operations leave `~/.config/ELYTerminal` alone.
 
+The DEB registers ELYTerminal as an `x-terminal-emulator` alternative; the RPM,
+tarball and AppImage do not. Choose it with:
+
+```sh
+sudo update-alternatives --config x-terminal-emulator
+```
+
+For desktops and extensions that still read GNOME's terminal keys (GNOME 42 and
+later ignore them for their own apps):
+
+```sh
+gsettings set org.gnome.desktop.default-applications.terminal exec elyterminal
+gsettings set org.gnome.desktop.default-applications.terminal exec-arg '-e'
+```
+
+A desktop's Open in Terminal that reads them then opens ELYTerminal in that
+folder, since it takes `--working-directory=FOLDER`. Nautilus' own Open in Terminal entry
+belongs to GNOME Terminal; an extension such as `nautilus-open-any-terminal`
+can open ELYTerminal there instead.
+
 The AppImage runs without a system installation:
 
 ```sh

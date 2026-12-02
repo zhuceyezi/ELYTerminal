@@ -126,6 +126,8 @@ pub struct Settings {
     pub profiles: Vec<Profile>,
     /// The keys the user chose, by command; a command left out keeps its own.
     pub shortcuts: crate::keymap::Shortcuts,
+    /// The commands whose buttons stand at the sessions column's foot, by name.
+    pub pinned: Vec<String>,
     pub theme: String,
     /// The theme while the system is dark; none keeps `theme`.
     pub dark_theme: Option<String>,
@@ -246,6 +248,7 @@ impl Default for Settings {
             start_folder: String::new(),
             profiles: Vec::new(),
             shortcuts: crate::keymap::Shortcuts::new(),
+            pinned: Vec::new(),
             theme: themes::default_id().into(),
             dark_theme: None,
             adaptive_terminal_colors: true,
@@ -327,6 +330,7 @@ impl Settings {
     pub fn validate(&self) -> anyhow::Result<()> {
         within("interface_size", self.interface_size, &INTERFACE_SIZE)?;
         crate::keymap::check(&self.shortcuts)?;
+        crate::keymap::check_pinned(&self.pinned)?;
         within("font_size", self.font_size, &FONT_SIZE)?;
         within("font_weight", self.font_weight, &FONT_WEIGHT)?;
         within("line_height", self.line_height, &LINE_HEIGHT)?;
@@ -456,6 +460,8 @@ fn within<T: PartialOrd + std::fmt::Display>(
 
 mod program;
 
+#[cfg(windows)]
+pub use program::{alias, console};
 #[cfg(test)]
 use program::{find, program};
 pub use program::{program_path, program_path_in};

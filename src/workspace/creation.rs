@@ -42,6 +42,7 @@ impl Workspace {
             found: crate::profiles::detected(),
             choosing_folder: false,
             folder_actions: false,
+            commands: false,
             leaving: None,
             groups: Vec::new(),
             _kept: restore::Kept::at_quit(cx),

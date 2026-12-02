@@ -15,7 +15,7 @@ Chapters run in build order. `TASKS.md` follows them line by line.
 
 ## 2. Foundation
 
-- One binary crate, `elyterminal`, edition 2024, Rust 1.95.
+- One binary crate, `elyterminal`, edition 2024, Rust 1.98.
 - Ely from github.com/ELY-Open-Source by pinned rev. gpui, gpui_platform from crates.io `gpui-pre` at the exact version Ely pins.
 - `alacritty_terminal` 0.26 for the grid, the parser and the pseudo-terminal, as Ely uses it, taken from the org's fork, and `vte` 0.15 from the org's fork, for what the terminal adds below: kitty graphics at the cursor, mode 5522, idle history packed small, printable text in runs. gpui's platform crates for macOS, Windows and Linux come from the org's forks where a fix or a whole clipboard needs them.
 - Logs through `log` to stderr, `RUST_LOG` sets the level. No log setting in the app.
@@ -71,7 +71,8 @@ Ghostty is the bar for what the terminal does, 1.4's kitty graphics, clipboard, 
 - Idle history packed small, unpacked as it is read, on every system, as Ghostty 1.4 compresses its scrollback.
 - Plain text passes the pty's scanners and the parser in runs, not a byte at a time.
 - On Linux, through gpui's wgpu, text draws on whole device pixels at fractional scales and nothing tears, on Vulkan and on GL.
-- A scrollbar over the history, along the terminal's right edge: a drag on its thumb scrolls, whatever the program does with the wheel.
+- A scrollbar over the history, along the terminal's right edge: a drag on its thumb scrolls, whatever the program does with the wheel. The thumb rests thin near the edge and widens while the pointer is over the bar or a drag holds it, as Windows Terminal's.
+- Reset input modes, Cmd-R on macOS and Ctrl-Shift-R elsewhere, turns off mouse tracking and its formats, focus reporting off Windows, the kitty keyboard flags a program left, and shows a hidden cursor, the screen and the history kept, each mode it turned off logged. The same reset runs when a command the session's own shell ran ends, before the shell's own setup for its next prompt; a remote shell, a program's marks, macOS's bash 3.2 and cmd run none.
 - Bell: no sound. The session row marks it until the session is shown.
 - A cell's size in pixels, CSI 16 t, is answered, as 14 t and 18 t are, so image tools size images where the pty carries no pixel size, as on Windows.
 - A prompt zsh draws again on a resize keeps its rows unreflowed, as kitty keeps them, so no copy of it goes into the history.
@@ -91,7 +92,7 @@ Ghostty is the bar for what the terminal does, 1.4's kitty graphics, clipboard, 
 - Ely, the icon's girl, peeks over the window's top edge from behind it, on macOS, Windows and Linux; where no room lies above the window, at the screen's top or full screen, she stands inside it at its bottom left. She moves all the time, as she does in the films: she breathes, sways and blinks, and how the session shown is doing, waiting, an error, work, a finish or calm, moves her. Nothing but her shows: no frame, line or shadow around her. A hop lifts more of her from behind the edge, never her body off it. A press pets her, and wakes her from a doze. A drag moves her along the edge she stands on, and she stays where she is let go. Peek low, a switch in Settings, Terminal, off by default, keeps her down to her hair and ahoge until the pointer comes over her. She goes and comes with the window: hidden with it, minimized under GNOME's X11 too, and on Wayland, whose compositor may lay her over other windows, shown only while it is active; a window kept above it there may still lie under her, as under any popup. A switch in Settings, Terminal, turns her off.
 - The title bar is transparent, as Ghostty's: the window's background, opacity and blur run under it, so it wears the terminal's color.
 - Every control in the title bar takes its own press on every platform, the window buttons Ely draws on Windows and Linux too.
-- Given a folder on the command line, `elyterminal [FOLDER]`, or after `--working-directory`, `-d` or `--startingDirectory`, or dropped on the macOS app's icon, the first session starts there, and a folder dropped while the app runs opens a session there; a `wsl` session in a distribution's share starts that distribution there. cmd refuses a share as its folder, says so, and starts in the Windows folder.
+- Given a folder on the command line, `elyterminal [FOLDER]`, or after `--working-directory`, `-d` or `--startingDirectory`, the long ones also as one word with `=`, as a desktop's Open in Terminal passes `--working-directory=FOLDER`, and `-T TITLE` names the first session, as `x-terminal-emulator` passes a title, or dropped on the macOS app's icon, the first session starts there, and a folder dropped while the app runs opens a session there; a `wsl` session in a distribution's share starts that distribution there. cmd refuses a share as its folder, says so, and starts in the Windows folder.
 - `elyterminal [-d FOLDER] -e PROGRAM [ARG...]` runs PROGRAM as the first session, without shell integration; its exit closes its pane, the last pane its session, and the last session the window.
 - Quit, closing the window and closing the last session or pane ask first while a pane runs a program past its shell or reports work, a shell at its prompt, macOS's login shell among them, asking nothing; Cmd-Q quits without a crash; Settings › Terminal › Ask before closing running sessions, on by default.
 - Toggle Full Screen: Ctrl-Cmd-F on macOS, F11 elsewhere. Full screen draws no title bar; the columns' headers come back as it leaves.
@@ -114,8 +115,10 @@ Ghostty is the bar for what the terminal does, 1.4's kitty graphics, clipboard, 
 - The mark is 3 by 3 dots that move: work ripples, or fills by its progress; waiting dips; a settled state draws its shape, then holds still.
 - System notifications on macOS, Windows and Linux: a session that starts waiting, finishes or fails, a command that ran 5 seconds or more ending, and a program's OSC 9, 777 or 99 notification, post one while the window is not active or the session is hidden, one a session every 3 seconds at most; it names the session, and a press on it shows the window and the session. On macOS only the app bundle posts them.
 - Groups: a row's menu puts it in a new group, whose name opens to type, in another group, or out of its group; a group's name renames on a double press and its menu ungroups it; the ungrouped rows come first, then each group in the order made, a drag moving a row inside its block; a new session joins the shown session's group, and a group no row holds goes.
-- Restore: the next start opens the sessions left, their panes and split sizes, programs, folders, names and groups, not their scrollback, nor a pane `-e` started, nor a session Windows handed over, from `sessions.json` beside the settings, saved as they change; a pane whose folder is gone is left out; a start given a folder or a program opens only that, and keeps nothing. Settings › Terminal › Restore sessions, on by default.
+- Restore: the next start opens the sessions left, their panes and split sizes, programs, folders, names and groups, not their scrollback, nor a pane `-e` started, nor a session Windows handed over, from `sessions.json` beside the settings, saved as they change; a pane whose folder is gone is left out; a start given a folder, a program or a title with `-T` opens only that, and keeps nothing. Settings › Terminal › Restore sessions, on by default.
 - The menu beside + ends with Choose folder for a new session…, which opens the system's folder chooser and starts the shown session's shell there.
+- Commands: a keyboard button in the sessions column's header opens a palette of every command with all its keys, in groups, searched by its words; Enter or a press runs the one picked where its keys would run it, the find box's own while it is open, Settings' own while Settings is open.
+- Pinned commands: Settings › Terminal › Shortcuts pins a command, all but the find box's and Settings' own; each pinned one stands as a button of its words at the sessions column's foot, in the table's order, and a press runs it in the shown session's focused pane. `pinned` in the settings lists them by name.
 
 
 ## 8. Right panel: Files
@@ -151,7 +154,7 @@ Cmd-, opens it; on Windows and Linux, which have no menu bar, so does a gear in 
   - Background opacity: a slider, 0 to 100%. Background image: a picture under the terminal or the window, at that opacity, chosen as a file. Picture scope: the terminal's column, or the whole window, the title bar too. Picture size: cover, contain, fill, auto, or a width and a height such as `51% auto`. Picture position: a place such as `right top` or `125% 100%`. Picture repeat: no repeat, across, down or both. Gradient: a switch, an angle in degrees and two colors, painting over the picture. Picture opacity: a slider, 0 to 1. Mask: a switch, an angle in degrees and two to sixteen stops whose alpha fades the picture, and the mask's size and position as CSS's `mask-size` and `mask-position`. Background blur: a switch. Backdrop, on Windows 11 from build 22621: Acrylic, Mica or Mica Alt.
   - Padding: horizontal and vertical; a program's background reaches the terminal's bottom and right edges past the last whole cell, the bottom only from a row whose every cell has a ground of its own, no prompt and no powerline glyph, as Ghostty extends it.
 - Terminal
-  - Shell: a path; empty runs the login shell, on Windows `pwsh`, else `powershell`, else `cmd`. On Windows a session takes the registry's environment as it starts. On Windows Shell and a profile's program refuse a program that opens a window of its own, `git-bash.exe` among them, and name Git's `bin\bash.exe` when it lies beside it.
+  - Shell: a path; empty runs the login shell, on Windows `pwsh`, else `powershell`, else `cmd`. On Windows a session takes the registry's environment as it starts. On Windows Shell and a profile's program refuse a program that opens a window of its own, `git-bash.exe` among them, and name Git's `bin\bash.exe` when it lies beside it. An App Execution Alias, as a Store install of PowerShell 7 leaves it, starts unread by that check, and counts for the empty Shell only where no folder on `PATH` holds a program of that name.
   - Start in: Home, which a `wsl` session takes as its distribution's own, the active session's folder, or a folder of your own.
   - Scrollback lines.
   - Option as Alt: off, left, right, both (macOS only).
@@ -173,7 +176,7 @@ Cmd-, opens it; on Windows and Linux, which have no menu bar, so does a gear in 
 
 - macOS: gpui's `WindowBackgroundAppearance::Blurred` (NSVisualEffectView).
 - Windows: gpui's `Blurred` (acrylic accent), or on Windows 11 from build 22621 its `MicaBackdrop` or `MicaAltBackdrop` as Backdrop says; earlier builds keep Acrylic. On Windows 10, whose DWM drags an acrylic window seconds behind the pointer, the glass clears while the window moves or sizes and blurs again when it rests; Windows 11 keeps its acrylic throughout.
-- Wayland: gpui's `Blurred` speaks `org_kde_kwin_blur`; ELYTerminal adds `ext_background_effect_v1` on the window's surface, which GNOME 51, Plasma 6.7 and Hyprland support. Hyprland honors it only while its own blur is on, which Omarchy 4.0.4 turns off.
+- Wayland: gpui's `Blurred` takes `ext_background_effect_v1` on the window's surface, which GNOME 51, Plasma 6.7 and Hyprland support, else `org_kde_kwin_blur`; ELYTerminal reads the compositor's globals and logs which gpui takes. Hyprland honors it only while its own blur is on, which Omarchy 4.0.4 turns off.
 - X11: ELYTerminal sets `_KDE_NET_WM_BLUR_BEHIND_REGION` (CARDINAL, 32) on the window, as Ghostty does; removes it when blur turns off.
 - A compositor with neither protocol shows transparency without blur. The app logs which path it took.
 
@@ -183,6 +186,7 @@ Cmd-, opens it; on Windows and Linux, which have no menu bar, so does a gear in 
 - The same shortcuts on Windows and Linux with Ctrl-Shift for terminal-colliding keys. On Windows Ctrl-V pastes too, Ctrl-Insert copies and Shift-Insert pastes, as in Windows Terminal.
 - Every shortcut may be changed, in Settings › Terminal › Shortcuts or in `shortcuts` in the settings; the menu bar shows the keys in force. A key the settings give one command takes it from another's own, so a settings file from before a new own key still starts. Tab, Shift-Tab, F6 and Shift-F6 stay Ely's and the program's.
 - Edit › Clear clears the terminal.
+- Reset input modes has a key and a row in Shortcuts, as any command.
 
 
 ## 13. Acceptance
@@ -199,7 +203,7 @@ Cmd-, opens it; on Windows and Linux, which have no menu bar, so does a gear in 
 
 ## 15. Release
 
-- A release on GitHub, tagged `vVERSION`, carries three builds: the macOS disk image (Apple silicon, signed with Developer ID and notarized), a Windows zip (x86_64, and ARM64, which CI builds and keeps at each push) and a Linux tarball (x86_64). The Linux tarball's binary also comes as a DEB, an RPM and an AppImage, which a maintainer adds to the release.
+- A release on GitHub, tagged `vVERSION`, carries three builds: the macOS disk image (Apple silicon, signed with Developer ID and notarized), a Windows zip (x86_64, and ARM64, which CI builds and keeps at each push) and a Linux tarball (x86_64). The Linux tarball's binary also comes as a DEB, an RPM and an AppImage, which a maintainer adds to the release. The DEB registers `/usr/bin/elyterminal` as an `x-terminal-emulator` alternative and removes it with the package.
 - The Windows executable carries the icon. The Linux tarball carries the icon and a desktop entry, and the window names itself after it, `com.zacharyzhang.elyterminal`, as the macOS bundle does.
 - Each build comes from its platform's script: `scripts/mac-app.sh`, `scripts/windows-zip.ps1`, `scripts/linux-packages.sh`, which builds once on Ubuntu 22.04, glibc 2.35, and packs the tarball and the three packages. The macOS one runs on the signing runner, through the Release workflow.
 - Homebrew installs the disk image from the org's tap, `ely-open-source/tap/elyterminal`, and winget the zip as `ELYOpenSource.ELYTerminal` once Microsoft's catalog takes the manifest, both filled from each release's digests by `scripts/package-managers.sh`. The install guide tells SmartScreen's warning from a Defender detection and says how to report a false positive.

@@ -10,8 +10,8 @@ use ely_gpui_component::{
 };
 use gpui::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Task,
-    Window, actions, div, prelude::FluentBuilder,
+    ParentElement, Render, StyleRefinement, Styled, Subscription, Task, Window, actions, div,
+    prelude::FluentBuilder,
 };
 
 use crate::{
@@ -24,6 +24,7 @@ use crate::{
     term::{Events, Launch, Pty},
 };
 
+mod commands;
 mod control;
 mod creation;
 mod events;
@@ -97,6 +98,8 @@ pub struct Workspace {
     found: Vec<crate::profiles::Found>,
     choosing_folder: bool,
     folder_actions: bool,
+    /// The Commands palette is open.
+    commands: bool,
     /// A close that waits for the user's word, and the programs it would end.
     leaving: Option<(Leave, Vec<String>)>,
     /// The sessions' groups, in the order their rows show.
@@ -253,13 +256,6 @@ impl Workspace {
             window.set_window_title(title);
         }
     }
-
-    /// Shows the next session, or the one before, round the ends.
-    fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.sessions.len();
-        let by = if forward { 1 } else { count - 1 };
-        self.select((self.active + by) % count, window, cx);
-    }
 }
 
 impl Render for Workspace {
@@ -339,18 +335,11 @@ impl Render for Workspace {
             let column = self
                 .side_column(Side::Sessions, cx)
                 .leading(left)
+                // Commands first, so a narrow header clips it last.
+                .action(self.commands_button(cx))
                 .action(new)
                 .action(crate::profiles::button(&cx.entity(), &self.found, cx));
-            shell = shell.column(
-                column.child(
-                    div()
-                        .id("sessions")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .p_2()
-                        .child(list),
-                ),
-            );
+            shell = shell.column(column.child(self.with_pinned(list, cx)));
         } else {
             terminal = terminal.leading(left);
         }
@@ -389,8 +378,8 @@ impl Render for Workspace {
         } else {
             shell = shell.column(terminal.action(end));
         }
-        // The context sits above the focus root, so its keys work wherever focus is.
-        crate::interface::dress(div(), cx)
+        // The context sits above the focus root, so its keys work wherever focus is; the palette sits outside it.
+        let root = div()
             .size_full()
             .key_context(CONTEXT)
             .map(menus::window_actions)
@@ -457,6 +446,7 @@ impl Render for Workspace {
                                 .children(self.leave_prompt(cx)),
                         ),
                     ),
-            )
+            );
+        self.with_commands(root, cx)
     }
 }
