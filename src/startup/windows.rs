@@ -1,4 +1,4 @@
-use gpui::{App, Global, WindowHandle};
+use gpui::{App, Global, Task, WindowHandle};
 
 use super::{Request, activation};
 use crate::{app, workspace::Workspace};
@@ -32,7 +32,7 @@ fn remember(handle: WindowHandle<Workspace>, cx: &mut App) {
     recent.0.push(handle);
 }
 
-pub(super) fn open(request: Request, cx: &mut App) -> anyhow::Result<()> {
+pub(super) fn open(request: Request, cx: &mut App) -> anyhow::Result<Task<anyhow::Result<()>>> {
     let launch = request.launch(cx)?;
     let program = request.program(&crate::settings::SettingsStore::get(cx).shell);
     let existing = cx.windows();
@@ -48,23 +48,39 @@ pub(super) fn open(request: Request, cx: &mut App) -> anyhow::Result<()> {
             })
         })
         .flatten();
-    let window = if let Some(window) = target {
+    if let Some(window) = target {
         window.update(cx, |this, window, cx| {
             this.start_session(launch, program, window, cx)
         })??;
         log::info!("startup: reused terminal window");
-        window
-    } else {
-        let window = app::open(launch, program, cx)?;
-        log::info!("startup: created terminal window");
-        window
-    };
-    window.update(cx, |_, window, cx| {
+        activate(window, request, cx)?;
+        return Ok(Task::ready(Ok(())));
+    }
+    let opening = app::open(launch, program, cx)?;
+    Ok(cx.spawn(async move |cx| {
+        let window = opening.await?;
+        cx.update(|cx| {
+            app::in_cells(window, cx)?;
+            log::info!("startup: created terminal window");
+            activate(window, request, cx)
+        })
+    }))
+}
+
+fn activate(window: WindowHandle<Workspace>, request: Request, cx: &mut App) -> anyhow::Result<()> {
+    let Request {
+        title,
+        activation_token,
+        ..
+    } = request;
+    window.update(cx, |workspace, window, cx| {
+        if let Some(title) = title {
+            workspace.name_shown(title, window, cx);
+        }
         cx.activate(true);
-        if let Err(error) = activation::activate(window, request.activation_token.as_deref()) {
+        if let Err(error) = activation::activate(window, activation_token.as_deref()) {
             log::warn!("startup: activation failed: {error:#}");
             window.activate_window();
         }
-    })?;
-    Ok(())
+    })
 }

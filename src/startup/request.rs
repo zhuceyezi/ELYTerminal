@@ -18,6 +18,8 @@ pub struct Request {
     pub directory: Vec<u8>,
     pub command: Vec<String>,
     pub new_window: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub activation_token: Option<String>,
 }
 
@@ -29,10 +31,22 @@ impl Request {
         let mut named_folder = false;
         let mut command = Vec::new();
         let mut new_window = false;
+        let mut title = None;
         while let Some(argument) = args.next() {
             let bytes = argument.as_bytes();
             if argument == "--new-window" {
                 new_window = true;
+            } else if argument == "-T" {
+                ensure!(title.is_none(), "startup: more than one -T");
+                let value = args
+                    .next()
+                    .context("startup: -T requires a title")?
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("startup: title is not UTF-8"))?;
+                crate::settings::one_line("-T's title", &value)?;
+                let value = value.trim();
+                ensure!(!value.is_empty(), "startup: -T title is blank");
+                title = Some(value.to_owned());
             } else if matches!(
                 bytes,
                 b"--working-directory"
@@ -97,6 +111,7 @@ impl Request {
             directory: directory.as_os_str().as_bytes().to_vec(),
             command,
             new_window,
+            title,
             activation_token: env::var("XDG_ACTIVATION_TOKEN").ok(),
         };
         request.validate()?;
@@ -109,6 +124,10 @@ impl Request {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(title) = &self.title {
+            crate::settings::one_line("-T's title", title)?;
+            ensure!(!title.trim().is_empty(), "startup: -T title is blank");
+        }
         let path = self.directory();
         ensure!(
             path.is_absolute() && path.is_dir(),

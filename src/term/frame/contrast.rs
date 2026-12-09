@@ -91,11 +91,23 @@ fn ratio(a: f32, b: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// A fixed RGB value, like a program's SGR color; not an interface theme color.
+    fn sgr(r: u8, g: u8, b: u8) -> Hsla {
+        let channel = |n| f32::from(n) / 255.;
+        Rgba {
+            r: channel(r),
+            g: channel(g),
+            b: channel(b),
+            a: 1.,
+        }
+        .into()
+    }
+
     #[test]
     fn the_same_fixed_pink_is_adjusted_on_light_and_preserved_on_dark() {
-        let pink = gpui::rgb(0xdd7878).into();
-        let light = gpui::rgb(0xfffdfd).into();
-        let dark = gpui::rgb(0x1e1e2e).into();
+        let pink = sgr(0xdd, 0x78, 0x78);
+        let light = sgr(0xff, 0xfd, 0xfd);
+        let dark = sgr(0x1e, 0x1e, 0x2e);
         let adjusted = Contrast::new(light).text(pink, None);
         assert_ne!(adjusted, pink);
         assert!(ratio(luminance(adjusted.to_rgb()), luminance(light.to_rgb())) >= MINIMUM);
@@ -146,8 +158,8 @@ mod tests {
 
     #[test]
     fn a_dark_color_lightens_and_intentional_dim_alpha_stays() {
-        let dark = gpui::rgb(0x1e1e2e).into();
-        let dim = Hsla::from(gpui::rgb(0x45475a));
+        let dark = sgr(0x1e, 0x1e, 0x2e);
+        let dim = sgr(0x45, 0x47, 0x5a);
         let brighter = Contrast::new(dark).text(dim, None);
         assert!(brighter.l > dim.l);
         let translucent = dim.opacity(0.66);

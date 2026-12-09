@@ -50,7 +50,9 @@ impl Icon {
             &mut pixmap.as_mut(),
         );
         let mut bytes = pixmap.take();
-        for pixel in bytes.chunks_exact_mut(4) {
+        let (pixels, tail) = bytes.as_chunks_mut::<4>();
+        debug_assert!(tail.is_empty());
+        for pixel in pixels {
             pixel.swap(0, 2);
         }
         // SAFETY: memfd_create returns an owned descriptor or -1.

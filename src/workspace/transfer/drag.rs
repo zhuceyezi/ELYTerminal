@@ -203,7 +203,8 @@ pub(super) fn release(cx: &mut App) {
                 source.leaving.is_none(),
                 "app: finish the pending close first"
             );
-            if let Some((target, index)) = held.target {
+            let detached = held.target.is_none() && held.outside;
+            let updated = if let Some((target, index)) = held.target {
                 if target == held.source {
                     if let Some(from) = source.sessions.iter().position(|s| s.id == held.id) {
                         source.reorder(from, index.min(source.sessions.len() - 1), cx);
@@ -214,15 +215,21 @@ pub(super) fn release(cx: &mut App) {
                 }
             } else if held.outside {
                 let origin = window.window_bounds().get_bounds().origin;
-                source
-                    .detach_session(held.id, origin, window, cx)
-                    .map(|_| ())
+                let moving = source.detach_session(held.id, origin, window, cx)?;
+                cx.spawn(async move |_, _| match moving.await {
+                    Ok(_) => log::info!("session drag: detach committed"),
+                    Err(error) => log::error!("session drag: detach not committed: {error:#}"),
+                })
+                .detach();
+                Ok(())
             } else {
                 Ok(())
-            }
+            };
+            updated.map(|()| detached)
         });
         match result {
-            Ok(Ok(())) => log::info!("session drag: drop committed"),
+            Ok(Ok(false)) => log::info!("session drag: drop committed"),
+            Ok(Ok(true)) => {}
             Ok(Err(error)) => log::error!("session drag: session stayed in source: {error:#}"),
             Err(error) => log::warn!("session drag: source closed before drop: {error:#}"),
         }

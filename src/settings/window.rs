@@ -5,19 +5,20 @@ use ely_gpui_component::{
     feedback::InlineMessage,
     forms::{InputEvent, Switch, TextInput},
     i18n::{I18n, text},
+    layout::Collapsible,
     lists::{ListItem, SelectableList},
-    primitives::{FocusScope, Icon, IconName, Severity},
+    primitives::{Disclosure, FocusRing, FocusScope, Icon, IconName, Severity},
     shell::{ColumnShell, ResizeBorder, ShellColumn},
-    theme::{ActiveTheme, ControlSize, IconSize},
+    theme::{ActiveTheme, ControlSize, IconSize, Radius},
 };
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, actions, div,
-    prelude::FluentBuilder, px, size,
+    App, AppContext, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global,
+    InteractiveElement, IntoElement, ParentElement, Render, ScrollAnchor, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowOptions, actions, div, prelude::FluentBuilder, px, size,
 };
 
-use super::{Settings, SettingsStore};
+use super::{Settings, SettingsStore, StartIn};
 use crate::{app::APP_ID, menus, term::BLINK, updates::Updates};
 
 mod appearance;
@@ -25,9 +26,9 @@ mod appearance;
 mod defterm;
 #[cfg(windows)]
 mod explorer;
+mod general;
 mod picture;
 mod shortcuts;
-mod terminal;
 
 actions!(elyterminal, [OpenSettings, CloseSettings]);
 
@@ -35,14 +36,37 @@ actions!(elyterminal, [OpenSettings, CloseSettings]);
 pub const CONTEXT: &str = "Settings";
 
 /// Each category's key, its name's key and its icon.
-const SECTIONS: [(&str, &str, IconName); 2] = [
+const SECTIONS: [(&str, &str, IconName); 3] = [
+    ("general", "et.settings.general", IconName::Settings),
     ("appearance", "et.settings.appearance", IconName::Palette),
-    ("terminal", "et.settings.terminal", IconName::Terminal),
+    ("shortcuts", "et.terminal.shortcuts", IconName::Keyboard),
 ];
 
 /// Answers Open Settings from any window.
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenSettings, cx| open_window(cx));
+}
+
+/// A settings window asked of gpui and not yet open, which gpui does not list.
+struct Opening(bool);
+
+impl Global for Opening {}
+
+/// What an Open Settings does.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Forward,
+    Wait,
+    Open,
+}
+
+/// The step for a settings window `open`, or `opening` and not yet listed.
+fn step(open: bool, opening: bool) -> Step {
+    match (open, opening) {
+        (true, _) => Step::Forward,
+        (false, true) => Step::Wait,
+        (false, false) => Step::Open,
+    }
 }
 
 /// Opens the settings window, or brings the open one forward.
@@ -51,13 +75,18 @@ fn open_window(cx: &mut App) {
         .windows()
         .into_iter()
         .find_map(|window| window.downcast::<SettingsWindow>());
-    if let Some(window) = open {
-        log::info!("settings: the window comes forward");
-        let forward = window.update(cx, |_, window, _| window.activate_window());
-        if let Err(error) = forward {
-            log::error!("settings: the window did not come forward: {error:#}");
+    let opening = cx.try_global::<Opening>().is_some_and(|opening| opening.0);
+    match (step(open.is_some(), opening), open) {
+        (Step::Forward, Some(window)) => {
+            log::info!("settings: the window comes forward");
+            let forward = window.update(cx, |_, window, _| window.activate_window());
+            if let Err(error) = forward {
+                log::error!("settings: the window did not come forward: {error:#}");
+            }
+            return;
         }
-        return;
+        (Step::Wait, _) => return log::info!("settings: the window is already opening"),
+        _ => {}
     }
     let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
     let options = WindowOptions {
@@ -71,19 +100,35 @@ fn open_window(cx: &mut App) {
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     };
-    match cx.open_window(options, |window, cx| {
+    cx.set_global(Opening(true));
+    let opening = cx.open_window(options, |window, cx| {
         window.set_app_id(APP_ID);
         cx.new(|cx| SettingsWindow::new(window, cx))
-    }) {
-        Ok(_) => log::info!("settings: the window opens"),
-        Err(error) => log::error!("settings: the window did not open: {error:#}"),
-    }
+    });
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| cx.set_global(Opening(false)));
+        match opened {
+            Ok(_) => log::info!("settings: the window opens"),
+            Err(error) => log::error!("settings: the window did not open: {error:#}"),
+        }
+    })
+    .detach();
 }
 
 /// The settings window: categories in one column, the open one's rows in the next, each scrolling on its own.
 pub struct SettingsWindow {
     focus: FocusHandle,
     section: SharedString,
+    /// The open page's Advanced rows show; shut as the window opens and at each page.
+    advanced: bool,
+    /// Start in was set to Folder with no folder saved; the row shows until one is.
+    folder_waits: bool,
+    /// The page's scroll, and the custom theme editor's top in it.
+    page: ScrollHandle,
+    pub(super) editor_top: ScrollAnchor,
+    /// New theme made a theme; the next frame scrolls its editor to the top.
+    pub(super) reveal: bool,
     shell: Entity<TextInput>,
     /// Start in's own folder, typed or browsed.
     folder: Entity<TextInput>,
@@ -108,7 +153,8 @@ pub struct SettingsWindow {
     fallbacks: Vec<Entity<TextInput>>,
     /// The empty picker that adds a fallback shows.
     adding: bool,
-    profiles: Vec<terminal::profiles::Fields>,
+    profiles: Vec<general::profiles::Fields>,
+    snippets: Vec<general::snippets::Fields>,
     /// Whether the cursor preview shows, as it blinks.
     lit: bool,
     /// The worn custom theme the editor shows, its name and its chosen color.
@@ -155,19 +201,33 @@ impl SettingsWindow {
             cx.subscribe(&folder, |this, input, event: &InputEvent, cx| {
                 if let InputEvent::Changed = event {
                     let folder = input.read(cx).text().to_string();
-                    let put = |settings: &mut Settings, folder| settings.start_folder = folder;
+                    let waits = this.folder_waits;
+                    let put = move |settings: &mut Settings, folder: String| {
+                        if waits && !folder.is_empty() {
+                            settings.start_in = StartIn::Folder;
+                        }
+                        settings.start_folder = folder;
+                    };
                     this.refused_folder = this.save_typed("start_folder", folder, put, cx);
+                    this.folder_waits &= this.refused_folder.is_some();
                 }
             }),
         ];
         let picture = picture::Fields::new(window, cx);
-        let profiles = terminal::profiles::fields(window, cx);
+        let profiles = general::profiles::fields(window, cx);
+        let snippets = general::snippets::fields(window, cx);
+        let page = ScrollHandle::new();
         // Focus inside, so the window's keys find its context.
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
             focus,
             section: SECTIONS[0].0.into(),
+            advanced: false,
+            folder_waits: false,
+            editor_top: ScrollAnchor::for_handle(page.clone()),
+            page,
+            reveal: false,
             shell,
             folder,
             search,
@@ -184,6 +244,7 @@ impl SettingsWindow {
             fallbacks: Vec::new(),
             adding: false,
             profiles,
+            snippets,
             lit: true,
             editing: None,
             theme_name,
@@ -207,7 +268,7 @@ impl SettingsWindow {
         search.update(cx, |input, cx| {
             input.set_placeholder(text(cx, "et.settings.search_shortcuts", &[]), cx)
         });
-        self.profiles = terminal::profiles::fields(window, cx);
+        self.profiles = general::profiles::fields(window, cx);
     }
 
     /// Blinks the cursor preview as a terminal blinks its cursor, while it shows.
@@ -228,7 +289,7 @@ impl SettingsWindow {
         })
     }
 
-    /// Saves Browse's pick as typed; refuses one not in UTF-8.
+    /// Saves Browse's pick as typed; refuses one not in UTF-8 or holding a line break.
     pub(super) fn chosen(&mut self, field: &'static str, path: PathBuf, cx: &mut Context<Self>) {
         let (input, refused) = match field {
             "shell" => (self.shell.clone(), &mut self.refused),
@@ -245,6 +306,11 @@ impl SettingsWindow {
             *refused = Some(why.into());
             return cx.notify();
         };
+        if let Err(why) = crate::settings::one_line(field, text) {
+            log::error!("settings: {why}");
+            *refused = Some(why.to_string().into());
+            return cx.notify();
+        }
         input.update(cx, |input, cx| input.set_text(text, cx));
     }
 
@@ -272,6 +338,43 @@ impl SettingsWindow {
     }
 }
 
+impl SettingsWindow {
+    /// Advanced under its chevron, then `rows`, shown while it is open.
+    fn fold(&self, rows: impl IntoElement, cx: &Context<Self>) -> Div {
+        let this = cx.entity();
+        let open = self.advanced;
+        let header = div()
+            .id("settings-advanced")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_1()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .rounded(cx.theme().radius(Radius::Md))
+            .tab_index(0)
+            .focus_ring(cx)
+            .cursor_pointer()
+            .font_weight(FontWeight::SEMIBOLD)
+            .on_click(move |_, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.advanced = !this.advanced;
+                    log::info!("settings: advanced {}", this.advanced);
+                    cx.notify();
+                })
+            })
+            .child(Disclosure::new("settings-advanced-chevron", open).size(IconSize::Sm))
+            .child(text(cx, "et.settings.advanced", &[]));
+        div().flex().flex_col().gap_4().child(header).child(
+            Collapsible::new(
+                SharedString::from(format!("settings-advanced-{}", self.section)),
+                open,
+            )
+            .child(rows),
+        )
+    }
+}
+
 /// The categories; a press, Up and Down, or Enter opens one.
 fn sections(open: &SharedString, cx: &Context<SettingsWindow>) -> SelectableList {
     let muted = cx.theme().colors.fg_muted;
@@ -290,6 +393,8 @@ fn sections(open: &SharedString, cx: &Context<SettingsWindow>) -> SelectableList
             log::info!("settings: open {key}");
             this.update(cx, |this, cx| {
                 this.section = key.clone();
+                this.advanced = false;
+                this.folder_waits = false;
                 cx.notify();
             });
         }
@@ -390,7 +495,8 @@ impl Render for SettingsWindow {
                 self.follow_custom(window, cx);
                 self.appearance(window, cx).into_any_element()
             }
-            "terminal" => self.terminal(cx).into_any_element(),
+            "general" => self.general(cx).into_any_element(),
+            "shortcuts" => self.shortcuts(cx).into_any_element(),
             other => unreachable!("settings: no section {other}"),
         };
         let page = div()
@@ -409,9 +515,16 @@ impl Render for SettingsWindow {
             .overflow_y_scroll()
             .p_2()
             .child(sections(&self.section, cx));
+        // Laid out with the new editor in this frame; the scroll lands after it.
+        if std::mem::take(&mut self.reveal) {
+            log::info!("settings: the new theme's editor scrolls into view");
+            self.editor_top.scroll_to(window, cx);
+            window.request_animation_frame();
+        }
         let body = div()
             .id("settings-body")
             .size_full()
+            .track_scroll(&self.page)
             .overflow_y_scroll()
             .p_6()
             .child(page);
@@ -445,5 +558,18 @@ impl Render for SettingsWindow {
                 ResizeBorder::new()
                     .child(FocusScope::new(&self.focus).root().size_full().child(shell)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_open_settings_while_the_first_opens_opens_none() {
+        assert_eq!(step(false, false), Step::Open);
+        assert_eq!(step(false, true), Step::Wait);
+        assert_eq!(step(true, false), Step::Forward);
+        assert_eq!(step(true, true), Step::Forward);
     }
 }

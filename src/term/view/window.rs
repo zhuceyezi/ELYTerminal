@@ -16,8 +16,4 @@ impl TerminalView {
         self.refocus(window, cx);
         cx.notify();
     }
-
-    pub fn pid(&self) -> u32 {
-        self.pty.pid
-    }
 }

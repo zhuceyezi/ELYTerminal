@@ -19,10 +19,21 @@ pub struct SettingsStore {
 impl Global for SettingsStore {}
 
 impl SettingsStore {
-    /// Loads `settings.json` from the platform config folder into the app.
+    /// Loads `settings.json` from the folder `stored` names into the app.
     pub fn init(cx: &mut App) -> anyhow::Result<()> {
-        let folder = dirs::config_dir().context("settings: the platform names no config folder")?;
-        let path = folder.join("ELYTerminal").join("settings.json");
+        let stored = crate::stored::stored()?;
+        match &stored.data {
+            Some(data) => log::info!(
+                "settings: keeping data in {} beside the executable",
+                data.display()
+            ),
+            None => log::info!(
+                "settings: no data folder beside the executable; settings in {}, shell integration in {}",
+                stored.settings.display(),
+                stored.shell_integration.display()
+            ),
+        }
+        let path = stored.settings.clone();
         let settings = load(&path)?;
         fonts(&settings, cx)
             .with_context(|| format!("settings: {} holds a bad value", path.display()))?;
@@ -93,17 +104,29 @@ pub fn load(path: &Path) -> anyhow::Result<Settings> {
         }
     };
     let mut reader = serde_json::Deserializer::from_str(&text);
-    let settings: Settings = serde_path_to_error::deserialize(&mut reader).map_err(|error| {
-        anyhow::anyhow!(
-            "settings: {} does not parse at `{}`: {}",
-            path.display(),
-            error.path(),
-            error.inner()
-        )
-    })?;
+    let mut settings: Settings =
+        serde_path_to_error::deserialize(&mut reader).map_err(|error| {
+            anyhow::anyhow!(
+                "settings: {} does not parse at `{}`: {}",
+                path.display(),
+                error.path(),
+                error.inner()
+            )
+        })?;
     reader
         .end()
         .with_context(|| format!("settings: {} does not parse", path.display()))?;
+    for (name, field) in [
+        ("session_menu", &mut settings.dropped_session_menu),
+        ("files_menu", &mut settings.dropped_files_menu),
+    ] {
+        if field.take().is_some() {
+            log::info!(
+                "settings: {} holds {name}, which 0.2.9 dropped",
+                path.display()
+            );
+        }
+    }
     settings
         .validate()
         .with_context(|| format!("settings: {} holds a bad value", path.display()))?;
@@ -116,8 +139,7 @@ pub fn save(path: &Path, value: &impl serde::Serialize, owner: &str) -> anyhow::
     let folder = path
         .parent()
         .with_context(|| format!("{owner}: {} has no folder", path.display()))?;
-    fs::create_dir_all(folder)
-        .with_context(|| format!("{owner}: cannot create {}", folder.display()))?;
+    crate::stored::make(folder, owner)?;
     let mut text =
         serde_json::to_string_pretty(value).with_context(|| format!("{owner}: cannot encode"))?;
     text.push('\n');
@@ -268,6 +290,44 @@ mod tests {
         named(r#"{ "font_size": "large" }"#, "`font_size`");
         named(r#"{ "font_sise": 12 }"#, "font_sise");
         named(r#"{ "font_size": 12 } x"#, "trailing characters");
+        fs::remove_dir_all(folder).expect("cleanup");
+    }
+
+    #[test]
+    fn a_0_2_8_file_loads_without_the_dropped_switches_and_saves_without_them() {
+        let folder = folder("dropped");
+        let path = folder.join("settings.json");
+        fs::create_dir_all(&folder).expect("folder");
+        let old = r#"{ "font_size": 16.0, "drag_sessions": false, "session_menu": false, "files_menu": true }"#;
+        fs::write(&path, old).expect("write");
+        let settings = load(&path).expect("a 0.2.8 file loads");
+        let sized = Settings {
+            font_size: 16.0,
+            drag_sessions: false,
+            ..Settings::default()
+        };
+        assert_eq!(settings, sized, "the switches leave nothing behind");
+        save(&path, &settings, "settings").expect("saves");
+        let saved = fs::read_to_string(&path).expect("read");
+        assert!(saved.contains(r#""drag_sessions": false"#));
+        for dropped in ["session_menu", "files_menu"] {
+            assert!(!saved.contains(dropped), "{dropped} stays out of {saved}");
+        }
+        // 0.2.8 refused these files; 0.2.9 refuses them alike.
+        for (json, named) in [
+            (r#"{ "files_menu": true, "file_menu": true }"#, "file_menu"),
+            (r#"{ "file_menu": 1e400 }"#, "file_menu"),
+            (
+                r#"{ "files_menu": true, "files_menu": false }"#,
+                "duplicate field",
+            ),
+            (r#"{ "files_menu": null }"#, "`files_menu`"),
+            (r#"{ "session_menu": "yes" }"#, "`session_menu`"),
+        ] {
+            fs::write(&path, json).expect("write");
+            let error = format!("{:#}", load(&path).expect_err(json));
+            assert!(error.contains(named), "{json}: {error}");
+        }
         fs::remove_dir_all(folder).expect("cleanup");
     }
 

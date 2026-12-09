@@ -107,3 +107,20 @@ fn pane_program_preserves_custom_command_semantics() {
     assert_eq!(explicit.args, ["%s", "hello world"]);
     assert!(explicit.written);
 }
+
+#[test]
+fn titles_are_preserved_in_an_existing_instance_request() {
+    let titled = parse(&["-T", " shell title ", "-e", "printf", "-T"]).unwrap();
+    assert_eq!(titled.title.as_deref(), Some("shell title"));
+    assert_eq!(titled.command, ["printf", "-T"]);
+    let bytes = serde_json::to_vec(&titled).unwrap();
+    let roundtrip: Request = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(roundtrip.title, titled.title);
+    assert!(parse(&["-T"]).is_err());
+    assert!(parse(&["-T", "  "]).is_err());
+    assert!(parse(&["-T", "first", "-T", "again"]).is_err());
+    let old = serde_json::to_vec(&parse(&[]).unwrap()).unwrap();
+    assert!(!String::from_utf8_lossy(&old).contains("title"));
+    let old: Request = serde_json::from_slice(&old).unwrap();
+    assert!(old.title.is_none());
+}

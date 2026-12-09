@@ -26,9 +26,8 @@ the original server while retaining this fork's commits:
 git switch linux-window-reuse
 git fetch github-upstream --tags
 git merge github-upstream/main
-scripts/check.sh
+cargo verify
 cargo build --release --locked
-git push origin linux-window-reuse
 ```
 
 If Git reports conflicts, resolve them and rerun the checks before pushing.
@@ -47,8 +46,7 @@ on that site; publication here does not create one automatically.
 
 ## Local build
 
-The pinned toolchain is Rust 1.95.0. Run `scripts/check.sh` before a release
-build. X11 tests need Xvfb, and shell integration tests need fish and zsh.
+The pinned toolchain is Rust 1.100.1. The upstream `cargo verify` gate also requires its chosen Cargo distribution. A stock Cargo can run the format, Clippy, tests and build stages separately. X11 tests need Xvfb, and shell integration tests need fish and zsh.
 `cargo run --example linux_sessions` additionally exercises the real Linux
 window's session actions. Run that example with a temporary `XDG_CONFIG_HOME`
 to keep its settings changes separate from personal settings.

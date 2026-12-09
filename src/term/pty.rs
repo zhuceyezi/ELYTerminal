@@ -35,8 +35,6 @@ pub enum PtyEvent {
     /// A folder, and the host it lies on when another.
     Folder(PathBuf, Option<String>),
     Mouse(MouseMode),
-    /// The parser met a Reset input modes the view asked for.
-    ModesReset,
     /// An OSC 133 mark, and who held the terminal then.
     Mark(Mark, Holder),
     /// OSC 7501 status, with the group holding the terminal then.
@@ -191,6 +189,7 @@ pub fn spawn(
     let shell = launch.reports
         || (launch.program.as_ref())
             .is_none_or(|(program, args)| super::shell::starts(program, args));
+    let shell = (shell, super::shell::token(&launch.env));
     run(raw, pid, (launch.quote, login, shell), size, cell, config)
 }
 
@@ -225,7 +224,7 @@ pub fn adopt(
     let (mut pty, events) = run(
         raw,
         pid,
-        (launch.quote, false, false),
+        (launch.quote, false, (false, None)),
         fit(80, 24, (8, 16)),
         (8, 16),
         config,
@@ -234,12 +233,12 @@ pub fn adopt(
     Ok((pty, events, launch))
 }
 
-/// Runs the grid and its event loop on a started pty; `login` names the tap's shell on Unix, `shell` whether it is one.
+/// Runs the grid and its event loop on `raw`.
 #[cfg_attr(windows, allow(unused_variables))]
 fn run(
     raw: Raw,
     pid: u32,
-    (quote, login, shell): (Quote, bool, bool),
+    (quote, login, shell): (Quote, bool, (bool, Option<&str>)),
     size: WindowSize,
     cell: (u16, u16),
     config: Config,
@@ -329,16 +328,61 @@ pub(crate) fn beside_test() -> std::io::Result<()> {
     COPIED
         .get_or_init(|| {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            for file in ["conpty.dll", "OpenConsole.exe", "OpenConsoleProxy.dll"] {
-                let from = std::path::Path::new(env!("ELY_CONPTY")).join(file);
-                std::fs::copy(&from, exe.with_file_name(file)).map_err(|e| {
-                    format!("pty: {} not copied beside the test: {e}", from.display())
-                })?;
-            }
-            Ok(())
+            let folder = exe
+                .parent()
+                .ok_or_else(|| format!("pty: {} lies in no folder", exe.display()))?;
+            place(std::path::Path::new(env!("ELY_CONPTY")), folder)
         })
         .clone()
         .map_err(std::io::Error::other)
+}
+
+/// Puts ConPTY's files from `from` in `folder`; one already there with the same bytes is kept, as a host an earlier run left may still run it.
+#[cfg(all(windows, test))]
+fn place(from: &std::path::Path, folder: &std::path::Path) -> Result<(), String> {
+    for file in ["conpty.dll", "OpenConsole.exe", "OpenConsoleProxy.dll"] {
+        let (from, to) = (from.join(file), folder.join(file));
+        let wanted =
+            std::fs::read(&from).map_err(|e| format!("pty: {} unread: {e}", from.display()))?;
+        match std::fs::read(&to) {
+            Ok(there) if there == wanted => {
+                log::info!("pty: {} kept, the same as {}", to.display(), from.display());
+                continue;
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "pty: {} unread: {e}; held by: {}",
+                    to.display(),
+                    named(&to)
+                ));
+            }
+        }
+        std::fs::copy(&from, &to).map_err(|e| {
+            format!(
+                "pty: {} not copied beside the test: {e}; held by: {}",
+                from.display(),
+                named(&to)
+            )
+        })?;
+        log::info!("pty: {} copied to {}", from.display(), to.display());
+    }
+    Ok(())
+}
+
+/// The processes holding `file`, or why they are unread, for an error.
+#[cfg(all(windows, test))]
+fn named(file: &std::path::Path) -> String {
+    holders::holders(file).map_or_else(
+        |why| format!("its holders unread: {why}"),
+        |held| {
+            held.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+    )
 }
 
 /// The `conpty.dll` alacritty loaded; it must be the bundled one.
@@ -470,6 +514,8 @@ mod resets;
 #[cfg(all(test, unix))]
 mod tests;
 
+#[cfg(all(test, windows))]
+pub(crate) mod holders;
 #[cfg(all(test, windows))]
 mod through_conpty;
 

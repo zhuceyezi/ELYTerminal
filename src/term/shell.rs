@@ -42,12 +42,9 @@ pub struct ShellIntegration(pub PathBuf);
 impl Global for ShellIntegration {}
 
 impl ShellIntegration {
-    /// Writes the scripts into the platform's data folder and keeps its path.
+    /// Writes the scripts into the folder `stored` names and keeps its path.
     pub fn init(cx: &mut App) -> anyhow::Result<()> {
-        let dir = dirs::data_local_dir()
-            .context("shell integration: the platform names no data folder")?
-            .join("ELYTerminal")
-            .join("shell-integration");
+        let dir = crate::stored::stored()?.shell_integration.clone();
         install(&dir)?;
         cx.set_global(Self(dir));
         Ok(())
@@ -70,8 +67,7 @@ pub fn install(dir: &Path) -> anyhow::Result<()> {
         let folder = path
             .parent()
             .context("shell integration: a script has no folder")?;
-        fs::create_dir_all(folder)
-            .with_context(|| format!("shell integration: cannot create {}", folder.display()))?;
+        crate::stored::make(folder, "shell integration")?;
         fs::write(&path, text)
             .with_context(|| format!("shell integration: cannot write {}", path.display()))?;
         log::info!("shell integration: wrote {}", path.display());
@@ -156,6 +152,23 @@ fn unc(folder: &Path) -> bool {
     matches!(first, Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::UNC(..)))
 }
 
+/// The variable handing zsh and bash their session's token.
+const TOKEN: &str = "ELY_MARK";
+
+/// A session's token, written on its shell's own marks.
+fn fresh() -> anyhow::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| anyhow::anyhow!("shell integration: no token: {error}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The token a launch's environment hands its shell.
+pub(super) fn token(env: &[(String, String)]) -> Option<&str> {
+    let (_, token) = env.iter().find(|(name, _)| name == TOKEN)?;
+    Some(token)
+}
+
 /// How to start `shell` with `args`, or the login shell, at `start`; arguments other than wsl's `-d` run as written.
 pub fn launch(
     shell: &str,
@@ -211,10 +224,12 @@ pub fn launch(
                 launch.env.push(("ELY_ZSH_ZDOTDIR".into(), zdotdir));
             }
             launch.env.push(("ZDOTDIR".into(), script("zsh")));
+            launch.env.push((TOKEN.into(), fresh()?));
         }
         "bash" => {
             let rcfile = script("bash/elyterminal.bash");
             launch.program = Some((path.clone(), vec!["--rcfile".into(), rcfile]));
+            launch.env.push((TOKEN.into(), fresh()?));
             if cfg!(target_os = "macos") {
                 launch.env.push(("ELY_BASH_LOGIN".into(), "1".into()));
             }

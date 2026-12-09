@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::Context as _;
 use gpui::{
-    Context, Entity, EntityId, Focusable, Pixels, Point, Subscription, Window, WindowHandle,
+    Context, Entity, EntityId, Focusable, Pixels, Point, Subscription, Task, Window, WindowHandle,
 };
 
 mod drag;
@@ -110,7 +110,7 @@ impl Workspace {
         origin: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<WindowHandle<Self>> {
+    ) -> anyhow::Result<Task<anyhow::Result<WindowHandle<Self>>>> {
         let index = self
             .sessions
             .iter()
@@ -120,12 +120,30 @@ impl Workspace {
             self.leaving.is_none(),
             "app: finish the pending close first"
         );
-        let target = app::empty_window(self.sessions[index].pane().folder.clone(), origin, cx)?;
-        if let Err(error) = self.transfer_session(id, target, 0, window, cx) {
-            let _ = target.update(cx, |_, window, _| window.remove_window());
-            return Err(error).context("app: could not populate detached window");
-        }
-        Ok(target)
+        let source = window
+            .window_handle()
+            .downcast::<Self>()
+            .expect("session window");
+        let opening = app::empty_window(self.sessions[index].pane().folder.clone(), origin, cx)?;
+        Ok(cx.spawn(async move |_, cx| {
+            let target = opening.await?;
+            cx.update(|cx| {
+                let transfer = source
+                    .update(cx, |source, window, cx| {
+                        source.transfer_session(id, target, 0, window, cx)
+                    })
+                    .and_then(|result| result);
+                if let Err(error) = transfer {
+                    let _ = target.update(cx, |_, window, _| window.remove_window());
+                    return Err(error).context("app: could not populate detached window");
+                }
+                #[cfg(target_os = "linux")]
+                if let Err(error) = crate::startup::track(target, cx) {
+                    log::warn!("session drag: cannot track detached window: {error:#}");
+                }
+                Ok(target)
+            })
+        }))
     }
 
     fn adopt_transferred(

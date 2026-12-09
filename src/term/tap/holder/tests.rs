@@ -41,13 +41,14 @@ fn an_unnamed_prompt_is_held_by_its_group_as_its_leader_reads() {
 
 #[test]
 fn a_command_end_resets_only_after_a_c_where_the_session_s_shell_ends_it() {
+    crate::testlog::init();
     let program = |_: Option<i32>, _: Click| false;
-    let (at_prompt, running) = (|_: bool| true, |_: bool| false);
+    let (at_prompt, running) = (|_: bool| (Some(10), true), |_: bool| (Some(10), false));
     let started = || Shell {
         started: true,
         ..Shell::default()
     };
-    let end = |ours, group, shell: &mut Shell, own: &dyn Fn(bool) -> bool| {
+    let end = |ours, group, shell: &mut Shell, own: &dyn Fn(bool) -> (Option<i32>, bool)| {
         ender(ours, Some(group), 10, shell, own, &program)
     };
     let c = |shell: &mut Shell| {
@@ -76,6 +77,8 @@ fn a_command_end_resets_only_after_a_c_where_the_session_s_shell_ends_it() {
         end(true, 10, &mut shell, &running),
         (Holder::Unknown, false)
     );
+    let unknown = "pty 10: a D held by no known holder: group Some(10), ours true, named false, started true, own read Some((Some(10), false)) as (foreground, led)";
+    assert!(crate::testlog::logged(unknown), "no `{unknown}`");
     // `-e ssh`: the session started no shell.
     let mut none = Shell::default();
     c(&mut none);
@@ -93,6 +96,130 @@ fn a_command_end_resets_only_after_a_c_where_the_session_s_shell_ends_it() {
         end(false, 10, &mut named, &at_prompt),
         (Holder::Unknown, false)
     );
+}
+
+/// A shell whose integration writes the token `ab12`.
+fn tokened() -> Shell {
+    Shell {
+        started: true,
+        named: true,
+        token: Some(b"ab12".to_vec()),
+        ..Shell::default()
+    }
+}
+
+/// Reads `body` as a mark while `group` holds.
+fn hear(body: &[u8], group: i32, shell: &mut Shell, nested: bool) -> (Holder, Option<bool>) {
+    let mark = marks::read(&body[4..]).expect("a mark");
+    let lone = move |_: Option<i32>, _: Click| nested;
+    let reads: Reads = (&|| Some(group), &lone, &|_| (Some(group), true));
+    held(mark, body, 10, shell, reads)
+}
+
+const C: &[u8] = b"133;C;aid=elyterminal;ely=ab12";
+const D: &[u8] = b"133;D;0;aid=elyterminal;ely=ab12";
+
+#[test]
+fn the_shell_s_own_d_read_after_the_next_command_took_the_terminal_resets() {
+    let mut shell = tokened();
+    hear(C, 10, &mut shell, false);
+    // The second command's group holds the terminal by now.
+    assert_eq!(hear(D, 30, &mut shell, false), (Holder::Shell, Some(true)));
+    hear(C, 30, &mut shell, false);
+    assert_eq!(hear(D, 10, &mut shell, false), (Holder::Shell, Some(true)));
+    // A prompt drawn again ends no command.
+    assert_eq!(hear(D, 10, &mut shell, false), (Holder::Shell, Some(false)));
+    // Another session's token, relayed over ssh, is another group's.
+    hear(C, 10, &mut shell, false);
+    let far = b"133;D;0;aid=elyterminal;ely=cd34";
+    let group = (Holder::Group(20), Some(false));
+    assert_eq!(hear(far, 20, &mut shell, false), group);
+    assert_eq!(hear(D, 10, &mut shell, false), (Holder::Shell, Some(true)));
+}
+
+#[test]
+fn another_session_s_d_read_after_ssh_left_is_not_the_shell_s() {
+    let far = (
+        &b"133;C;aid=elyterminal;ely=cd34"[..],
+        &b"133;D;0;aid=elyterminal;ely=cd34"[..],
+    );
+    let stray = (Holder::Unknown, Some(false));
+    // ssh left before the tap read its remote D.
+    let mut shell = tokened();
+    hear(C, 10, &mut shell, false);
+    hear(far.0, 20, &mut shell, false);
+    assert_eq!(hear(far.1, 10, &mut shell, false), stray);
+    assert!(shell.ran && shell.open, "the stray D spent nothing");
+    assert_eq!(hear(D, 10, &mut shell, false), (Holder::Shell, Some(true)));
+    // A shell without a token takes no tokened D either.
+    let mut fish = Shell {
+        started: true,
+        ..Shell::default()
+    };
+    hear(b"133;C", 10, &mut fish, false);
+    hear(far.0, 20, &mut fish, false);
+    assert_eq!(hear(far.1, 10, &mut fish, false), stray);
+    let ends = (Holder::Shell, Some(true));
+    assert_eq!(hear(b"133;D;0", 10, &mut fish, false), ends);
+}
+
+#[test]
+fn each_nested_shell_ends_its_own_command_once() {
+    // zsh runs fish 20, whose line runs fish 30.
+    let mut shell = tokened();
+    let ends = (Holder::Shell, Some(true));
+    let none = (Holder::Shell, Some(false));
+    hear(C, 10, &mut shell, false);
+    hear(b"133;C", 20, &mut shell, true);
+    hear(b"133;C", 30, &mut shell, true);
+    assert_eq!(hear(b"133;D;0", 30, &mut shell, true), ends);
+    // A background job's D at the inner prompt ends nothing.
+    assert_eq!(hear(b"133;D;0", 30, &mut shell, true), none);
+    assert_eq!(hear(b"133;D;0", 20, &mut shell, true), ends);
+    assert_eq!(hear(b"133;D;0", 20, &mut shell, true), none);
+    assert_eq!(hear(D, 10, &mut shell, false), ends);
+    assert_eq!(hear(b"133;D;0", 20, &mut shell, true), none);
+}
+
+#[test]
+fn a_nested_shell_s_d_leaves_the_session_s_own_command_open() {
+    // zsh's line runs fish, whose command ends, then goes on.
+    let mut shell = tokened();
+    hear(C, 10, &mut shell, false);
+    hear(b"133;C", 20, &mut shell, true);
+    assert_eq!(
+        hear(b"133;D;0", 20, &mut shell, true),
+        (Holder::Shell, Some(true))
+    );
+    assert_eq!(hear(D, 10, &mut shell, false), (Holder::Shell, Some(true)));
+    // An unnamed outer shell keeps its command too.
+    let mut fish = Shell {
+        started: true,
+        ..Shell::default()
+    };
+    hear(b"133;C", 10, &mut fish, false);
+    hear(b"133;C", 20, &mut fish, true);
+    let ends = (Holder::Shell, Some(true));
+    assert_eq!(hear(b"133;D;0", 20, &mut fish, true), ends);
+    assert_eq!(hear(b"133;D;0", 10, &mut fish, false), ends);
+    // A background job's D at either prompt ends nothing.
+    let none = (Holder::Shell, Some(false));
+    assert_eq!(hear(b"133;D;0", 10, &mut fish, false), none);
+    assert_eq!(hear(b"133;D;0", 20, &mut fish, true), none);
+}
+
+#[test]
+fn a_program_s_c_opens_no_command_for_a_shell_that_marks_no_start() {
+    // macOS's bash 3.2 sends its D alone.
+    let mut shell = tokened();
+    assert_eq!(
+        hear(b"133;C", 20, &mut shell, false),
+        (Holder::Unknown, None)
+    );
+    assert_eq!(hear(D, 10, &mut shell, false), (Holder::Shell, Some(false)));
+    // A program that names its C forges no token.
+    hear(b"133;C;aid=elyterminal", 20, &mut shell, false);
+    assert_eq!(hear(D, 10, &mut shell, false), (Holder::Shell, Some(false)));
 }
 
 #[test]
@@ -122,27 +249,115 @@ fn the_one_leaf_under_the_session_s_shell_is_the_nested_one() {
     assert_eq!(leaves(&[process(10, 1, "pwsh.exe")], 10, &order), [10]);
 }
 
+/// A process tree the test started, ended with its children however the test leaves.
+#[cfg(windows)]
+struct Tree(std::process::Child);
+
+#[cfg(windows)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let pid = self.0.id().to_string();
+        let ended = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid])
+            .output();
+        let failed = match ended {
+            Ok(out) if out.status.success() => None,
+            Ok(out) => Some(format!(
+                "{}: {}{}",
+                out.status,
+                String::from_utf8_lossy(&out.stdout).trim(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )),
+            Err(error) => Some(format!("it did not run: {error}")),
+        };
+        // The outer shell goes by itself, so the wait cannot hang on it.
+        if let Some(failed) = failed {
+            eprintln!("taskkill for pwsh {pid} failed, {failed}; pwsh {pid} is killed alone");
+            if let Err(error) = self.0.kill() {
+                match self.0.try_wait() {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        return eprintln!(
+                            "pwsh {pid} was not killed: {error}; pwsh {pid} is left running"
+                        );
+                    }
+                    Err(waited) => {
+                        return eprintln!(
+                            "pwsh {pid} was not killed: {error}, nor read: {waited}; pwsh {pid} is left running"
+                        );
+                    }
+                }
+            }
+        }
+        if let Err(error) = self.0.wait() {
+            eprintln!("pwsh {pid} was not waited for: {error}");
+        }
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn a_nested_interactive_powershell_is_the_one_leaf() {
-    use std::process::{Command, Stdio};
-    let read = |inner: &str| {
-        let mut outer = Command::new("pwsh")
-            .args(["-NoLogo", "-NoProfile", "-NoExit", "-Command", inner])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("pwsh starts");
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        let read = nested(outer.id());
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &outer.id().to_string()])
-            .output();
-        outer.wait().expect("it ends");
-        read
+    use crate::term::{procs, shell};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        path::Path,
+        process::{Command, Stdio},
+        sync::mpsc,
+        time::Duration,
     };
-    assert!(read("pwsh -NoLogo -NoProfile"));
-    assert!(!read("pwsh -NoLogo -NoProfile -Command Start-Sleep 30"));
+    // The inner pwsh writes its own id once it runs, as `ask` or its command says; the outer passes the line on.
+    let read = |inner: &str, ask: &[u8]| {
+        let mut tree = Tree(
+            Command::new("pwsh")
+                .args(["-NoLogo", "-NoProfile", "-NoExit", "-Command", inner])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("pwsh starts"),
+        );
+        let outer = tree.0.id();
+        let input = tree.0.stdin.as_mut().expect("its input");
+        input.write_all(ask).expect("the input takes the line");
+        let output = tree.0.stdout.take().expect("its output");
+        let (said, heard) = mpsc::channel();
+        std::thread::spawn(move || {
+            // An interactive pwsh echoes its prompt and the line it reads first.
+            let ready = BufReader::new(output).lines().find(|line| {
+                line.as_ref()
+                    .map_or(true, |line| line.starts_with("ready "))
+            });
+            let _ = said.send(ready);
+        });
+        let line = heard
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|error| panic!("the inner pwsh under {outer} said nothing: {error}"))
+            .unwrap_or_else(|| panic!("the pwsh under {outer} ended without its id"))
+            .expect("the outer pwsh's output reads");
+        let ready: u32 = line["ready ".len()..]
+            .trim()
+            .parse()
+            .unwrap_or_else(|error| panic!("the inner pwsh said {line:?}, not its id: {error}"));
+        let (leaf, name) = leaf(outer).unwrap_or_else(|| panic!("no one leaf under {outer}"));
+        assert_eq!(leaf, ready, "the leaf under {outer}");
+        let (args, _) = procs::launch(ready).expect("the inner pwsh's arguments read");
+        (nested(outer), name, args)
+    };
+    let said = "[Console]::Out.WriteLine(\"ready $PID\")";
+    let (nested, ..) = read("pwsh -NoLogo -NoProfile", format!("{said}\n").as_bytes());
+    assert!(nested);
+    // The read proved first, a false from `nested` is the command's.
+    let (nested, name, args) = read(
+        &format!("pwsh -NoLogo -NoProfile -Command '{said}; Start-Sleep 30'"),
+        b"",
+    );
+    assert!(
+        args.iter().any(|arg| arg.contains("Start-Sleep")),
+        "{args:?}"
+    );
+    let options = shell::options(Path::new(&name)).expect("pwsh's options");
+    assert!(!options.interactive(&args[1..]), "{args:?}");
+    assert!(!nested, "{args:?}");
 }
 
 #[cfg(unix)]

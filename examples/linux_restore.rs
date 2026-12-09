@@ -18,7 +18,7 @@ fn main() {
     );
     gpui_platform::linux(gpui::WindowingModes::X11).with_assets(Assets).run(|cx| {
         ely_gpui_component::init(cx).unwrap();
-        app::start(cx).unwrap();
+        let ready = app::start(cx).unwrap();
         cx.set_global(Keeps(true));
         let shell = SettingsStore::get(cx).shell.clone();
         let program = Program { shell: shell.clone(), args: vec![], written: false };
@@ -27,6 +27,9 @@ fn main() {
         let started = launch(&shell, &[], Start::In(std::env::temp_dir()), &cx.global::<ShellIntegration>().0).unwrap();
         let second = app::open(started, program, cx).unwrap();
         cx.spawn(async move |cx| {
+            let first = first.await.unwrap();
+            let second = second.await.unwrap();
+            ready.send();
             cx.background_executor().timer(Duration::from_millis(300)).await;
             for window in [first, second] {
                 window.update(cx, |workspace, window, cx| {
@@ -54,6 +57,7 @@ fn main() {
                 let started = launch(shell, args, Start::In(folder.into()), &cx.global::<ShellIntegration>().0).unwrap();
                 app::open(started, Program { shell: shell.into(), args: args.into(), written: false }, cx).unwrap()
             });
+            let restored = restored.await.unwrap();
             let expected = moved.clone();
             restored.update(cx, |workspace, window, cx| workspace.restore(moved, window, cx)).unwrap();
             cx.background_executor().timer(Duration::from_millis(300)).await;

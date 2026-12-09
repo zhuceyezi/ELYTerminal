@@ -9,7 +9,7 @@ use ely_gpui_component::{
     typography::Caption,
 };
 use gpui::{
-    Action, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    Action, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, StyleRefinement, Styled, Subscription, Task, Window, actions, div,
     prelude::FluentBuilder,
 };
@@ -37,13 +37,16 @@ mod rename;
 mod reorder;
 mod restore;
 mod session;
+mod strip;
+pub(crate) mod switch;
 mod toggles;
 mod transfer;
-mod wallpaper;
+pub(crate) mod wallpaper;
 mod widths;
 
 pub use leave::Leave;
 pub use restore::Keeps;
+use strip::Left;
 use toggles::column_toggle;
 use widths::{Dragged, Side};
 
@@ -98,8 +101,16 @@ pub struct Workspace {
     found: Vec<crate::profiles::Found>,
     choosing_folder: bool,
     folder_actions: bool,
-    /// The Commands palette is open.
-    commands: bool,
+    palette: switch::Palettes,
+    /// The foot's scroll, so keys run only snippets in view.
+    foot_scroll: gpui::ScrollHandle,
+    /// The foot's scroll as the last frame drew it.
+    foot_drawn: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
+    /// The strip's scroll, and a focus handle for each session's item there.
+    strip_scroll: gpui::ScrollHandle,
+    strip_focus: std::collections::HashMap<gpui::EntityId, FocusHandle>,
+    /// What the strip last scrolled for, noted as it is laid out; reset while it is hidden, so it scrolls again as it appears.
+    strip_seen: std::rc::Rc<std::cell::Cell<strip::Seen>>,
     /// A close that waits for the user's word, and the programs it would end.
     leaving: Option<(Leave, Vec<String>)>,
     /// The sessions' groups, in the order their rows show.
@@ -157,7 +168,9 @@ impl Workspace {
         for session in &mut self.sessions {
             moving |= session.note(now, cx);
         }
-        let moving = moving && SettingsStore::get(cx).show_sessions;
+        let settings = SettingsStore::get(cx);
+        let moving = moving
+            && strip::chosen(settings.show_sessions, settings.session_strip) != Left::Neither;
         if moving == self.ticking.is_some() {
             return;
         }
@@ -176,11 +189,16 @@ impl Workspace {
         });
     }
 
-    /// Shows session `index`, clears its bell and its waiting mark, and gives its terminal the keys.
+    /// Shows session `index` and gives its terminal the keys.
     pub fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.sessions.len() {
-            return;
+        if index < self.sessions.len() {
+            self.show(index, window, cx);
+            self.hand_keys(window, cx);
         }
+    }
+
+    /// Shows session `index` and clears its marks; keys stay.
+    fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index != self.active
             && let Some(hidden) = self.sessions.get(self.active)
         {
@@ -198,7 +216,6 @@ impl Workspace {
             pane.terminal
                 .update(cx, |view, _| view.set_front(true, window));
         }
-        window.focus(&session.terminal().focus_handle(cx), cx);
         self.active = index;
         self.show_folder(cx);
         log::debug!("app: session {} shown", index + 1);
@@ -228,7 +245,8 @@ impl Workspace {
         self.active = sessions::after_close(self.active, index, self.sessions.len());
         self.prune_groups(window, cx);
         if shown {
-            self.select(self.active, window, cx);
+            // Its keys go on once the frame drops its focus.
+            self.show(self.active, window, cx);
         } else {
             cx.notify();
         }
@@ -260,6 +278,21 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // An asynchronous detach can draw before the existing session is transferred.
+        if self.sessions.is_empty() {
+            return div().size_full().into_any_element();
+        }
+        self.render_workspace(window, cx).into_any_element()
+    }
+}
+
+impl Workspace {
+    fn render_workspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.watch_keys(false, window, cx);
         self.background.fit(window);
         let now = Instant::now();
         self.tick(now, cx);
@@ -313,17 +346,26 @@ impl Render for Workspace {
                 .when(many, |panes| panes.p(cx.theme().handle_hit()))
                 .child(panes::draw(&session.layout, session, &weak, window, cx))
         });
+        let place = strip::chosen(settings.show_sessions, settings.session_strip);
+        if place != Left::Strip {
+            self.strip_seen.set(strip::Seen::default());
+        }
+        let strip = (place == Left::Strip).then(|| self.strip(now, window, cx));
         let mut terminal = ShellColumn::new("terminal")
             .title(self.title().to_string())
             .title_menu(rename::header(&cx.entity(), cx))
             .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .children(shown)
-                    .child(wallpaper::ruler()),
+                div().flex().size_full().children(strip).child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .children(shown)
+                        .child(wallpaper::ruler()),
+                ),
             );
-        if settings.show_sessions {
+        if place == Left::Column {
             let list = transfer::list(self, now, window, cx);
             let new = IconButton::new("new-session", IconName::Plus)
                 .variant(ButtonVariant::Ghost)
@@ -335,8 +377,6 @@ impl Render for Workspace {
             let column = self
                 .side_column(Side::Sessions, cx)
                 .leading(left)
-                // Commands first, so a narrow header clips it last.
-                .action(self.commands_button(cx))
                 .action(new)
                 .action(crate::profiles::button(&cx.entity(), &self.found, cx));
             shell = shell.column(column.child(self.with_pinned(list, cx)));

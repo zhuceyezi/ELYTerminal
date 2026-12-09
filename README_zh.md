@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/ELY-Open-Source/ELYTerminal?style=flat-square&color=24292f)](https://github.com/ELY-Open-Source/ELYTerminal/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-3da639?style=flat-square)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-1.98-dea584?style=flat-square)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/Rust-1.100-dea584?style=flat-square)](https://www.rust-lang.org)
 [![GPUI](https://img.shields.io/badge/GPUI-0.3-5b4cff?style=flat-square)](https://crates.io/crates/gpui-pre)
 [![Ely](https://img.shields.io/badge/Ely-components-6d28d9?style=flat-square)](https://github.com/ELY-Open-Source/Ely-GPUI-Components)
 [![alacritty](https://img.shields.io/badge/alacritty-0.26-f46d01?style=flat-square)](https://github.com/alacritty/alacritty)
@@ -35,7 +35,7 @@
 
 ## 快捷键
 
-设置 › 终端 列出全部快捷键，按本平台的绑定。表在 [docs/zh_cn/keys.md](docs/zh_cn/keys.md)。
+设置 › 快捷键 列出全部快捷键，按本平台的绑定。表在 [docs/zh_cn/keys.md](docs/zh_cn/keys.md)。
 
 ## 设置
 
@@ -45,15 +45,17 @@
 - Linux：`$XDG_CONFIG_HOME/ELYTerminal/settings.json`，否则 `~/.config/ELYTerminal/settings.json`
 - Windows：`%APPDATA%\ELYTerminal\settings.json`
 
+要让设置随程序一起带走，在可执行文件旁新建一个名为 `data` 的文件夹：ELYTerminal 会把 `settings.json`、保存的会话和 shell 集成脚本存到里面，而非平台的配置和数据文件夹。更新下载缓存仍留在平台的缓存文件夹里；macOS、Linux 及移除方式见 [docs/zh_cn/install.md](docs/zh_cn/install.md#便携数据文件夹)。
+
 文件解析失败，或某个值超出范围，启动会停下来，错误指出文件和字段。应用从不覆盖它。
 
-设置 › 外观 › 语言 把界面显示为 English 或简体中文。
+设置 › 通用 › 语言 把界面显示为 English 或简体中文。
 
-设置 › 终端 在启动时和每天检查一次是否有更新，或用立即检查马上查；有新版本时出现 更新 按钮，在应用内下载并安装，校验其 SHA-256，然后 重启。检查和下载通过 `curl` 进行，macOS 和 Windows 自带。
+设置 › 通用 在启动时和每天检查一次是否有更新，或用立即检查马上查；有新版本时出现 更新 按钮，在应用内下载并安装，校验其 SHA-256，然后 重启。检查和下载通过 `curl` 进行，macOS 和 Windows 自带。
 
 ## 构建
 
-Rust 1.98.1，由 `rust-toolchain.toml` 钉死；第一次构建时 rustup 会装上。
+Rust 1.100.1，由 `rust-toolchain.toml` 钉死；第一次构建时 rustup 会装上。
 
 ```sh
 cargo run --release

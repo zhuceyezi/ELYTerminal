@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/ELY-Open-Source/ELYTerminal?style=flat-square&color=24292f)](https://github.com/ELY-Open-Source/ELYTerminal/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-3da639?style=flat-square)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-1.98-dea584?style=flat-square)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/Rust-1.100-dea584?style=flat-square)](https://www.rust-lang.org)
 [![GPUI](https://img.shields.io/badge/GPUI-0.3-5b4cff?style=flat-square)](https://crates.io/crates/gpui-pre)
 [![Ely](https://img.shields.io/badge/Ely-components-6d28d9?style=flat-square)](https://github.com/ELY-Open-Source/Ely-GPUI-Components)
 [![alacritty](https://img.shields.io/badge/alacritty-0.26-f46d01?style=flat-square)](https://github.com/alacritty/alacritty)
@@ -11,7 +11,7 @@ English / [中文](README_zh.md)
 
 A terminal for macOS, Windows and Linux, in Rust on GPUI and Ely components. Sessions sit on the left, the terminal in the middle, Git or Files on the right. Every setting has a control in the settings window.
 
-Linux window-reuse fork on the `linux-window-reuse` branch, based on upstream v0.2.6. The `main` branch remains available for upstream synchronization. See [UPSTREAM.md](UPSTREAM.md) for preserving history and merging upstream updates.
+Linux window-reuse fork on the `linux-window-reuse` branch, based on upstream v0.2.9. The `main` branch remains available for upstream synchronization. See [UPSTREAM.md](UPSTREAM.md) for preserving history and merging upstream updates.
 
 ## Linux window reuse
 
@@ -20,16 +20,16 @@ The first invocation owns a socket in a private directory under `XDG_RUNTIME_DIR
 An invocation waits for the owner to create its session and reports a failed launch to stderr.
 Windows and macOS keep their existing startup behavior.
 
-A first launch without an explicit folder or command restores the saved sessions when enabled.
+A first launch without an explicit folder, command or title restores the saved sessions when enabled.
 Sessions from all terminal windows are saved together and restored into one window, preserving groups, pane layouts and each session’s focused pane.
 The first non-empty saved window supplies the selected session; window positions are not restored separately.
-An explicit folder or command neither restores nor overwrites saved sessions for that owner process.
+An explicit folder, command or title neither restores nor overwrites saved sessions for that owner process.
 Later launches reuse the owner without loading the saved sessions again.
 
 ```sh
 elyterminal                                      # restore, or a session in the caller's directory
 elyterminal --working-directory '/path/to/folder' # an explicit directory
-elyterminal --new-window                         # a separate window
+elyterminal --new-window                         # a separate window\nelyterminal -T "Build" /path/to/project           # a named session in the active window
 elyterminal -e htop                               # a program in the reused window
 elyterminal -e 'printf hello; sleep 5'             # one string runs through /bin/sh -c
 ```
@@ -44,8 +44,8 @@ The desktop entry and Dolphin can call the binary directly; no fish startup hook
 
 Drag a session row from the left sidebar beyond any edge of its window to give
 that live session a window of its own. The process, output history, working
-directory and session name stay with it. Dragging the only session moves its
-existing window instead. Press Escape before crossing the edge to cancel;
+directory and session name stay with it. When the source loses its last
+session, its old window closes after the move. Press Escape before crossing the edge to cancel;
 releasing inside the window keeps the session there. The close button and
 in-place rename field keep their existing behavior.
 
@@ -74,7 +74,7 @@ The rest is in [docs/en_us/features.md](docs/en_us/features.md).
 
 ## Keys
 
-Settings › Terminal lists them all, as this platform binds them. The table is in [docs/en_us/keys.md](docs/en_us/keys.md).
+Settings › Shortcuts lists them all, as this platform binds them. The table is in [docs/en_us/keys.md](docs/en_us/keys.md).
 
 ## Settings
 
@@ -84,15 +84,17 @@ The settings window saves each change at once to `settings.json` in the platform
 - Linux: `$XDG_CONFIG_HOME/ELYTerminal/settings.json`, else `~/.config/ELYTerminal/settings.json`
 - Windows: `%APPDATA%\ELYTerminal\settings.json`
 
+To keep settings with the app, create a folder named `data` beside the executable: ELYTerminal then keeps `settings.json`, saved sessions and its shell-integration scripts there instead of in the platform's config and data folders. The update download cache stays in the platform's cache folder; see [docs/en_us/install.md](docs/en_us/install.md#portable-data-folder) for macOS, Linux and removal details.
+
 A file that does not parse, or holds a value out of range, stops the start with an error naming the file and the field. The app never overwrites it.
 
-Settings › Appearance › Language shows the interface in English or 简体中文.
+Settings › General › Language shows the interface in English or 简体中文.
 
-Settings › Terminal checks for a newer release at start and once a day, or at once with Check now; a newer one shows Update, which downloads and installs it in the app, its SHA-256 checked, then Restart. The check and the download run `curl`, which macOS and Windows ship.
+Settings › General checks for a newer release at start and once a day, or at once with Check now; a newer one shows Update, which downloads and installs it in the app, its SHA-256 checked, then Restart. The check and the download run `curl`, which macOS and Windows ship.
 
 ## Build
 
-Rust 1.98.1, which `rust-toolchain.toml` pins; rustup installs it on the first build.
+Rust 1.100.1, which `rust-toolchain.toml` pins; rustup installs it on the first build.
 
 ```sh
 cargo run --release

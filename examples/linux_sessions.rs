@@ -16,7 +16,7 @@ fn main() {
         .with_assets(Assets)
         .run(|cx| {
             ely_gpui_component::init(cx).unwrap();
-            app::start(cx).unwrap();
+            let ready = app::start(cx).unwrap();
             let launch = launch(
                 &SettingsStore::get(cx).shell,
                 &[],
@@ -26,6 +26,8 @@ fn main() {
             .unwrap();
             let handle = app::open(launch, elyterminal::sessions::Program::default(), cx).unwrap();
             cx.spawn(async move |cx| {
+            let handle = handle.await.unwrap();
+            ready.send();
                 cx.background_executor()
                     .timer(Duration::from_millis(300))
                     .await;
@@ -50,8 +52,7 @@ fn main() {
                 }
                 cx.update(|cx| {
                     SettingsStore::update(cx, |settings| settings.start_in = StartIn::Session)
-                })
-                .unwrap();
+                }).unwrap();
                 handle
                     .update(cx, |_, window, cx| {
                         window.dispatch_action(Box::new(NewSession), cx)

@@ -31,10 +31,12 @@ while True:
    print('\x1b]2;DETACHED_LIVE\x07',flush=True)
 "#;
     gpui_platform::linux(gpui::WindowingModes::WAYLAND | gpui::WindowingModes::X11).with_assets(Assets).run(move |cx| {
-        ely_gpui_component::init(cx).unwrap(); app::start(cx).unwrap();
+        ely_gpui_component::init(cx).unwrap(); let ready = app::start(cx).unwrap();
         let launch=Launch {program:Some(("python3".into(),vec!["-u".into(),"-c".into(),program.into(),root.display().to_string()])),cwd:root.clone(),env:Vec::new(),reports:false,quote:Quote::Posix};
         let source=app::open(launch, elyterminal::sessions::Program::default(), cx).unwrap();
         cx.spawn(async move |cx| {
+            let source = source.await.unwrap();
+            ready.send();
             cx.background_executor().timer(Duration::from_millis(500)).await;
             let terminal=source.update(cx, |workspace,window,cx| {
                 let terminal=workspace.sessions()[0].terminal().clone();
@@ -52,7 +54,7 @@ while True:
             let pid=cx.update(|cx| terminal.read(cx).pid());
             assert_eq!(fs::read_to_string(root.join("boot")).unwrap(),pid.to_string());
             let beats=fs::metadata(root.join("heartbeat")).unwrap().len();
-            let target=source.update(cx,|workspace,window,cx| workspace.detach_session(terminal.entity_id(),point(px(60.),px(60.)),window,cx)).unwrap().unwrap();
+            let target=source.update(cx,|workspace,window,cx| workspace.detach_session(terminal.entity_id(),point(px(60.),px(60.)),window,cx)).unwrap().unwrap().await.unwrap();
             cx.background_executor().timer(Duration::from_millis(200)).await;
             source.update(cx,|workspace,_,_| assert_eq!(workspace.sessions().len(),1)).unwrap();
             target.update(cx,|workspace,window,cx| {
@@ -102,7 +104,7 @@ while True:
             }).unwrap();
             let split_window = source.update(cx, |workspace, window, cx| {
                 workspace.detach_session(split_id, point(px(90.), px(90.)), window, cx)
-            }).unwrap().unwrap();
+            }).unwrap().unwrap().await.unwrap();
             cx.background_executor().timer(Duration::from_millis(150)).await;
             split_window.update(cx, |workspace, window, cx| {
                 let session = &workspace.sessions()[0];
@@ -173,11 +175,19 @@ while True:
                 window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent{position:point(px(-30.),px(75.)),pressed_button:Some(MouseButton::Left),..Default::default()}),cx);
                 window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent{button:MouseButton::Left,position:point(px(-30.),px(75.)),..Default::default()}),cx);
             }).unwrap();
-            assert_eq!(cx.update(|cx|cx.windows().into_iter().filter(|window|window.downcast::<Workspace>().is_some()).count()),2,"dragging the only session moves the existing window");
+            // GPUI creates the destination asynchronously. Wait for the old window to close.
+            for _ in 0..80 {
+                if source.update(cx, |_, _, _| ()).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+            }
+            assert!(source.update(cx, |_, _, _| ()).is_err(), "last-session drag closes the old window");
+            assert_eq!(cx.update(|cx|cx.windows().into_iter().filter(|window|window.downcast::<Workspace>().is_some()).count()),2,"last-session drag replaces, rather than duplicates, its window");
             let remaining=cx.update(|cx|cx.windows().into_iter().filter_map(|window|window.downcast::<Workspace>()).find(|handle|*handle!=targets[0]).unwrap());
             let last=remaining.update(cx,|workspace,_,_|workspace.sessions()[0].id).unwrap();
             assert_eq!(last,reordered,"last-session drag preserves its identity");
-            let final_window=remaining.update(cx,|workspace,window,cx|workspace.detach_session(last,point(px(120.),px(120.)),window,cx)).unwrap().unwrap();
+            let final_window=remaining.update(cx,|workspace,window,cx|workspace.detach_session(last,point(px(120.),px(120.)),window,cx)).unwrap().unwrap().await.unwrap();
             cx.background_executor().timer(Duration::from_millis(150)).await;
             assert!(remaining.update(cx,|_,_,_|()).is_err());
             final_window.update(cx,|workspace,_,_|assert_eq!(workspace.sessions()[0].id,last)).unwrap();

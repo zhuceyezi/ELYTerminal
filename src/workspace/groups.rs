@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::Workspace;
-use crate::{sessions::menu, settings::SettingsStore};
+use crate::sessions::menu;
 
 /// A group of sessions, its name the user's.
 pub struct Group {
@@ -179,7 +179,7 @@ impl Workspace {
             return;
         };
         let held = input.focus_handle(cx).is_focused(window);
-        let name = input.read(cx).text().trim().to_string();
+        let name = super::rename::named(input.read(cx).text());
         match (keep, name.is_empty()) {
             (true, false) => {
                 log::info!("app: group {:?} is named {name:?}", found.name);
@@ -236,7 +236,7 @@ impl Workspace {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.colors.fg_muted)
             .child(name);
-        if !SettingsStore::get(cx).session_menu || group.editing.is_some() {
+        if group.editing.is_some() {
             return header.into_any_element();
         }
         ContextMenu::new(("group-menu", id as usize), menu::group(&workspace, id, cx))

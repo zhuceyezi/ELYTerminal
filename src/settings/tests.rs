@@ -8,22 +8,22 @@ fn defaults_are_valid() {
 }
 
 #[test]
-fn a_file_without_the_session_switches_leaves_them_on() {
+fn a_file_without_middle_close_leaves_it_on() {
     let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
-    assert!(settings.drag_sessions, "a drag reorders a row by default");
-    assert!(
-        settings.session_menu,
-        "a right press opens the menu by default"
-    );
+    assert!(settings.middle_close, "a middle press closes a row");
 }
 
 #[test]
-fn a_file_without_files_menu_leaves_it_off() {
+fn a_file_without_session_strip_leaves_it_off() {
     let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
-    assert!(
-        !settings.files_menu,
-        "a right press on Files opens nothing by default"
-    );
+    assert!(!settings.session_strip, "the strip waits to be asked for");
+}
+
+#[test]
+fn edge_grounds_extend_unless_a_file_says_false() {
+    let read = |json: &str| serde_json::from_str::<Settings>(json).expect("a switch reads");
+    assert!(read("{}").extend_padding_background);
+    assert!(!read(r#"{"extend_padding_background": false}"#).extend_padding_background);
 }
 
 #[test]
@@ -217,8 +217,8 @@ fn a_program_at_a_path_not_in_utf_8_counts_for_none() {
 fn a_relative_folder_counts_for_none() {
     // Tests run in the crate, whose scripts folder holds a program.
     let scripts = OsStr::new("scripts");
-    assert!(program(Path::new("scripts/check.sh")));
-    assert!(find("check.sh", scripts, false).is_err());
+    assert!(program(Path::new("scripts/linux.sh")));
+    assert!(find("linux.sh", scripts, false).is_err());
 }
 
 #[test]

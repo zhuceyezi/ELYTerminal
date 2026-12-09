@@ -4,6 +4,7 @@ mod look;
 #[cfg(target_os = "macos")]
 mod macos;
 mod rig;
+mod stand;
 #[cfg(test)]
 mod tests;
 mod wayland;
@@ -17,7 +18,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 use gpui::{
     App, AppContext as _, Bounds, ContentMask, Context, DispatchPhase, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, Render, StatefulInteractiveElement as _, Styled, Subscription, Window,
+    Point, Render, StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div,
     point, popup, px, size,
 };
@@ -31,6 +32,7 @@ use self::x11 as platform;
 use self::{
     look::{Act, EASE, LOW, Mood, Pose, blend, mood, pose},
     rig::Rig,
+    stand::{edge, left, moved},
 };
 use crate::{sessions::orb::Look, settings::SettingsStore, workspace::Workspace};
 
@@ -46,7 +48,16 @@ enum Edge {
 }
 
 /// The window she shows in, which the settings open and close.
-type Shown = Rc<RefCell<Option<WindowHandle<Pet>>>>;
+type Shown = Rc<RefCell<Her>>;
+
+/// Her window: none, asked of gpui and not yet open, or open.
+#[derive(Clone, Copy, Default)]
+enum Her {
+    #[default]
+    Gone,
+    Opening,
+    Open(WindowHandle<Pet>),
+}
 
 /// Ely in her window: she moves all the time, her acts follow the shown session's mark, and a press pets her.
 pub struct Pet {
@@ -64,9 +75,12 @@ pub struct Pet {
     edge: Edge,
     rise: f32,
     anchor: Option<Point<Pixels>>,
-    /// How far in from the pane's left edge she stands, and a drag under way: the pointer's x where it began and where she stood then.
+    /// Her place, her last, and a drag's pointer and place.
     at: f32,
+    placed: f32,
     drag: Option<(f32, f32)>,
+    /// The terminal's column she last stood clear of.
+    body: Option<Bounds<Pixels>>,
     /// The pointer is over her window, and she sinks to her hair while the settings ask and it is not.
     hovered: bool,
     low: bool,
@@ -104,9 +118,9 @@ fn present(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) {
     let wanted = SettingsStore::get(cx).ely;
     let open = *shown.borrow();
     match (wanted && (active || !wayland), open) {
-        (true, None) => *shown.borrow_mut() = open_pet(main, cx),
-        (false, Some(pet)) => {
-            *shown.borrow_mut() = None;
+        (true, Her::Gone) => open_pet(main, shown, cx),
+        (false, Her::Open(pet)) => {
+            *shown.borrow_mut() = Her::Gone;
             let why = if wanted {
                 "while the main window is inactive"
             } else {
@@ -118,11 +132,28 @@ fn present(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) {
     }
 }
 
-/// Opens her window, logging why when it does not open.
-fn open_pet(main: WindowHandle<Workspace>, cx: &mut App) -> Option<WindowHandle<Pet>> {
-    show(main, cx)
-        .inspect_err(|error| log::error!("pet: Ely does not show: {error:#}"))
-        .ok()
+/// Opens her window, logging why when it does not open; once open, the settings and activation are asked again.
+fn open_pet(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) {
+    *shown.borrow_mut() = Her::Opening;
+    let opening = show(main, cx);
+    let shown = shown.clone();
+    cx.spawn(async move |cx| {
+        let opened = match opening {
+            Ok(opening) => opening.await,
+            Err(error) => Err(error),
+        };
+        cx.update(|cx| match opened {
+            Ok(pet) => {
+                *shown.borrow_mut() = Her::Open(pet);
+                present(main, &shown, cx);
+            }
+            Err(error) => {
+                *shown.borrow_mut() = Her::Gone;
+                log::error!("pet: Ely does not show: {error:#}");
+            }
+        })
+    })
+    .detach();
 }
 
 fn close(pet: WindowHandle<Pet>, why: &str, cx: &mut App) {
@@ -135,22 +166,11 @@ fn close(pet: WindowHandle<Pet>, why: &str, cx: &mut App) {
     }
 }
 
-/// How far in from the pane's left edge she stands on a pane `width` points wide: `at`, or less on a narrow pane, so she holds its edge.
-fn left(width: Pixels, at: f32) -> f32 {
-    at.min(f32::from(width) - WIDTH).max(0.0)
-}
-
-/// The edge she stands on with `room` points free above the pane, up to the top of the work area of the main window's display.
-fn edge(room: f32) -> Edge {
-    if room >= HEAD + ROOM {
-        Edge::Top
-    } else {
-        Edge::Bottom
-    }
-}
-
 /// Opens her window on `main`'s pane: a popup Wayland's compositor places, else a window kept there.
-fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHandle<Pet>> {
+fn show(
+    main: WindowHandle<Workspace>,
+    cx: &mut App,
+) -> anyhow::Result<Task<anyhow::Result<WindowHandle<Pet>>>> {
     let kept = SettingsStore::get(cx).ely_left;
     let (bounds, pane, wayland, (edge, spot), scale) = main.update(cx, |_, window, _| {
         (
@@ -161,7 +181,7 @@ fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHan
             window.scale_factor(),
         )
     })?;
-    let at = left(pane.size.width, kept);
+    let at = left(pane, Edge::Top, kept);
     let (rise, skirt) = if wayland {
         wayland::reach(edge, scale)
     } else {
@@ -200,14 +220,15 @@ fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHan
         ..Default::default()
     };
     let workspace = main.entity(cx)?;
-    let start = feeling(workspace.read(cx), cx);
-    let pet = cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         if skirt > 0.0 {
             // Presses on the skirt go to the main window under it.
             let box_ = Bounds::new(point(px(0.), px(0.)), size(px(WIDTH), px(rise)));
             window.set_input_region(Some(&[box_]));
         }
         cx.new(|cx| {
+            // Read as her watch on the session begins, so no change between the ask and the open is missed.
+            let start = feeling(workspace.read(cx), cx);
             let feel = cx.observe(&workspace, move |pet: &mut Pet, workspace, cx| {
                 let mood = feeling(workspace.read(cx), cx);
                 if mood != pet.mood {
@@ -228,6 +249,8 @@ fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHan
                 rise,
                 anchor: wayland.then_some(spot),
                 at: kept,
+                placed: kept,
+                body: None,
                 drag: None,
                 hovered: false,
                 low: false,
@@ -236,19 +259,26 @@ fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHan
                 _watch: vec![feel],
             }
         })
-    })?;
-    let (way, edge) = if wayland {
-        ("a Wayland popup", edge)
-    } else {
-        let glued = glue(main, pet, cx);
-        let edge = glued.inspect_err(|_| close(pet, "as her window cannot be kept there", cx))?;
-        ("a window kept there", edge)
-    };
-    let edge = format!("{edge:?}").to_lowercase();
-    log::info!(
-        "pet: Ely peeks over the main window, {way}, on the pane's {edge} edge, feeling {start:?}"
-    );
-    Ok(pet)
+    });
+    Ok(cx.spawn(async move |cx| {
+        let pet = opening.await?;
+        cx.update(|cx| {
+            let (way, edge) = if wayland {
+                ("a Wayland popup", edge)
+            } else {
+                let glued = glue(main, pet, cx);
+                let edge = glued
+                    .inspect_err(|_| close(pet, "as her window cannot be kept there", cx))?;
+                ("a window kept there", edge)
+            };
+            let edge = format!("{edge:?}").to_lowercase();
+            let start = pet.read(cx)?.mood;
+            log::info!(
+                "pet: Ely peeks over the main window, {way}, on the pane's {edge} edge, feeling {start:?}"
+            );
+            Ok(pet)
+        })
+    }))
 }
 
 /// The mood the session shown asks for; calm with none.
@@ -274,6 +304,7 @@ fn glue(
         pet.update(cx, |pet, window, cx| {
             let glue = platform::Glue::new(window, main)?;
             pet.edge = glue.place(main, pet.at)?;
+            pet.placed = left(pane(main), pet.edge, pet.at);
             pet.glue = Some(glue);
             pet._watch
                 .push(cx.observe_window_bounds(main, |pet, main, _| pet.place(main)));
@@ -301,14 +332,14 @@ fn pane(window: &Window) -> Bounds<Pixels> {
 
 /// Whether `window` is a Wayland surface, where the compositor places windows.
 #[cfg(target_os = "linux")]
-fn wayland(window: &Window) -> bool {
+pub(crate) fn wayland(window: &Window) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     HasWindowHandle::window_handle(window)
         .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn wayland(_: &Window) -> bool {
+pub(crate) fn wayland(_: &Window) -> bool {
     false
 }
 
@@ -366,41 +397,42 @@ impl Pet {
             return;
         };
         match glue.place(main, self.at) {
-            Ok(edge) if edge != self.edge => {
-                let name = format!("{edge:?}").to_lowercase();
-                log::info!("pet: Ely moves to the pane's {name} edge");
-                self.edge = edge;
+            Ok(edge) => {
+                self.placed = left(pane(main), edge, self.at);
+                if edge != self.edge {
+                    let name = format!("{edge:?}").to_lowercase();
+                    log::info!("pet: Ely moves to the pane's {name} edge");
+                    self.edge = edge;
+                }
             }
-            Ok(_) => {}
             Err(error) => log::error!("{error:#}"),
         }
     }
 
     /// Takes hold of her for a drag along her edge, the pointer `local` in her window.
-    fn grab(&mut self, local: Pixels, scale: f32) {
-        match self.pointer(local, scale) {
-            Ok(x) => self.drag = Some((x, self.at)),
-            Err(error) => log::error!("{error:#}"),
-        }
+    fn grab(&mut self, local: Pixels, scale: f32) -> anyhow::Result<()> {
+        // From where she shows: her anchor, else her last place.
+        let from = self.anchor.map_or(self.placed, |anchor| anchor.x.into());
+        self.drag = Some((self.pointer(local, scale)?.0, from));
+        Ok(())
     }
 
     /// Moves her along her edge after the pointer, inside the pane.
     fn slide(&mut self, local: Pixels, scale: f32, cx: &mut App) {
-        let Some((from, at)) = self.drag else {
+        let Some(drag) = self.drag else {
             return;
         };
-        let x = match self.pointer(local, scale) {
-            Ok(x) => x,
+        let pointer = match self.pointer(local, scale) {
+            Ok(pointer) => pointer,
             Err(error) => {
                 self.drag = None;
                 return log::error!("{error:#}");
             }
         };
-        let main = self.main;
+        let (main, (_, to)) = (self.main, *self.drag.insert(moved(drag, pointer)));
         let slid = main.update(cx, |_, main, _| {
-            let room = (f32::from(pane(main).size.width) - WIDTH).max(0.0);
             // Whole points, so the kept place carries no float noise.
-            self.at = (at + x - from).round().clamp(0.0, room.floor());
+            self.at = left(pane(main), self.edge, to.round()).round();
             self.place(main);
         });
         if let Err(error) = slid {
@@ -420,11 +452,11 @@ impl Pet {
         }
     }
 
-    /// The pointer's x in points: on the screen where her glue moves her window, else in her window, which a drag leaves in place.
-    fn pointer(&self, local: Pixels, scale: f32) -> anyhow::Result<f32> {
+    /// The pointer's x, and its units per point.
+    fn pointer(&self, local: Pixels, scale: f32) -> anyhow::Result<(f32, f32)> {
         match &self.glue {
             Some(glue) => glue.pointer(scale),
-            None => Ok(local.into()),
+            None => Ok((local.into(), 1.0)),
         }
     }
 
@@ -452,6 +484,7 @@ impl Render for Pet {
             self.low = low;
             self.ease(Instant::now());
         }
+        self.keep_clear(cx);
         let pose = self.pose(Instant::now());
         // gpui gives a hidden window no frames, so she rests while unseen.
         window.request_animation_frame();
@@ -491,7 +524,9 @@ impl Render for Pet {
                 MouseButton::Left,
                 cx.listener(|pet, event: &MouseDownEvent, window, cx| {
                     pet.press(Instant::now());
-                    pet.grab(event.position.x, window.scale_factor());
+                    if let Err(error) = pet.grab(event.position.x, window.scale_factor()) {
+                        log::error!("{error:#}");
+                    }
                     cx.notify();
                 }),
             )
