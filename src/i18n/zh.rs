@@ -116,7 +116,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.appearance.cells", "按行列设置初始大小"),
     (
         "et.appearance.cells_hint",
-        "下次启动时生效，替代上次留下的窗口大小",
+        "立即生效并在每次启动时替代上次留下的窗口大小",
     ),
     ("et.appearance.columns", "列数"),
     ("et.appearance.rows", "行数"),
@@ -371,6 +371,17 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.files.dismiss", "关闭"),
     ("et.start.failed", "ELYTerminal 无法启动"),
     ("et.start.quit", "退出"),
+    ("et.start.open_settings", "打开设置文件"),
+    (
+        "et.start.shell_gone",
+        "找不到设定的 Shell，已改用默认 shell",
+    ),
+    (
+        "et.start.folder_gone",
+        "找不到起始位置文件夹，已改在主目录启动",
+    ),
+    ("et.profile.failed", "配置文件无法启动"),
+    ("et.session.failed", "会话无法启动"),
     ("et.files.copy_path", "复制路径"),
     ("et.panel.no_folder", "此 shell 不报告文件夹。"),
     ("et.status.line", "{state}：{said}"),

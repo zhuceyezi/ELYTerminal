@@ -1,6 +1,9 @@
 //! The main window sized to a count of cells once the shown pane lays out.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use gpui::{App, Context, Pixels, Size, Window, px, size};
 
@@ -10,43 +13,73 @@ use crate::settings::WINDOW;
 /// How long the window may take to settle at the cells asked.
 const SETTLE: Duration = Duration::from_secs(2);
 
+/// How many times a window put back to its size before the ask is asked again.
+const AGAIN: u8 = 3;
+
+/// The count of arms, so each timer ends only its own.
+static ARMS: AtomicU64 = AtomicU64::new(0);
+
 /// The cells a terminal's window is sized to, while it settles.
 pub(super) struct Opening {
+    arm: u64,
     cells: (u16, u16),
     fits: (u16, u16),
     /// The viewport last asked.
     asked: Option<Size<Pixels>>,
     /// The viewport and grid where the grid last moved, each side apart.
     moved: Option<(Size<Pixels>, Size<Pixels>)>,
+    /// The viewport before the first ask.
+    from: Option<Size<Pixels>>,
+    /// Whether the grid held the cells, and whether it then went back short.
+    held: bool,
+    short: bool,
+    again: u8,
 }
 
 impl Opening {
-    /// Arms `view`, which gives up once `SETTLE` passes.
+    /// Arms `view`, which gives up once `SETTLE` passes unless armed again.
     pub(super) fn arm(cells: (u16, u16), cx: &mut Context<TerminalView>) -> Self {
+        let arm = ARMS.fetch_add(1, Ordering::Relaxed) + 1;
         cx.spawn(async move |view, cx| {
             cx.background_executor().timer(SETTLE).await;
-            view.update(cx, |view, _| {
-                if let Some(opening) = view.opening.take() {
-                    let (fits, (columns, rows)) = (opening.fits, opening.cells);
-                    log::warn!(
-                        "app: the shown pane holds {} by {} cells, not {columns} by {rows}; the system kept its size",
-                        fits.0,
-                        fits.1
-                    );
-                }
-            })
+            view.update(cx, |view, _| settle(&mut view.opening, arm))
         })
         .detach();
-        Self::new(cells)
+        Self {
+            arm,
+            ..Self::new(cells)
+        }
     }
 
     fn new(cells: (u16, u16)) -> Self {
         Self {
+            arm: 0,
             cells,
             fits: (0, 0),
             asked: None,
             moved: None,
+            from: None,
+            held: false,
+            short: false,
+            again: 0,
         }
+    }
+}
+
+/// Ends `opening` if it is still the arm `arm`, warning when it settled short.
+fn settle(opening: &mut Option<Opening>, arm: u64) {
+    if opening.as_ref().is_none_or(|opening| opening.arm != arm) {
+        return;
+    }
+    if let Some(opening) = opening.take()
+        && opening.fits != opening.cells
+    {
+        let (fits, (columns, rows)) = (opening.fits, opening.cells);
+        log::warn!(
+            "app: the shown pane holds {} by {} cells, not {columns} by {rows}; the system kept its size",
+            fits.0,
+            fits.1
+        );
     }
 }
 
@@ -56,6 +89,8 @@ enum Step {
     Fits,
     Wait,
     Ask(Size<Pixels>),
+    /// The window went back to its size before the ask, so it asks again.
+    Again(Size<Pixels>),
     /// It ends short; the words say what holds it.
     Held(&'static str),
 }
@@ -71,8 +106,13 @@ pub(super) fn follow(
     let Some(asked) = opening else { return };
     let (columns, rows) = asked.cells;
     if window.is_maximized() || window.is_fullscreen() {
+        let after = if asked.held {
+            ", after it held them"
+        } else {
+            ""
+        };
         log::info!(
-            "app: the window is maximized or full screen, not sized to {columns} by {rows} cells"
+            "app: the window is maximized or full screen, not sized to {columns} by {rows} cells{after}"
         );
         *opening = None;
         return;
@@ -89,10 +129,7 @@ pub(super) fn follow(
     });
     match step(asked, viewport, grid, cell, room, window.scale_factor()) {
         Step::Wait => {}
-        Step::Fits => {
-            log::info!("app: the shown pane holds {columns} by {rows} cells");
-            *opening = None;
-        }
+        Step::Fits => log::info!("app: the shown pane holds {columns} by {rows} cells"),
         Step::Held(by) => {
             let fits = asked.fits;
             log::warn!(
@@ -104,6 +141,12 @@ pub(super) fn follow(
         }
         Step::Ask(to) => {
             log::info!("app: the window resizes to {to:?} for {columns} by {rows} cells");
+            window.defer(cx, move |window, _| window.resize(to));
+        }
+        Step::Again(to) => {
+            log::warn!(
+                "app: the window went back to {viewport:?}; it resizes to {to:?} again for {columns} by {rows} cells"
+            );
             window.defer(cx, move |window, _| window.resize(to));
         }
     }
@@ -122,7 +165,29 @@ fn step(
         (grid.width / cell.width).floor() as u16,
         (grid.height / cell.height).floor() as u16,
     );
-    if opening.fits == opening.cells {
+    let fits = opening.fits == opening.cells;
+    if opening.held {
+        return match (fits, opening.from.zip(opening.asked)) {
+            (true, _) if opening.short => {
+                opening.short = false;
+                Step::Fits
+            }
+            (false, Some((from, to)))
+                if !opening.short
+                    && near(viewport.width, from.width)
+                    && near(viewport.height, from.height) =>
+            {
+                if opening.again == AGAIN {
+                    return Step::Held("the system");
+                }
+                (opening.again, opening.short) = (opening.again + 1, true);
+                Step::Again(to)
+            }
+            _ => Step::Wait,
+        };
+    }
+    if fits {
+        opening.held = true;
         return Step::Fits;
     }
     if let Some(to) = opening.asked
@@ -168,6 +233,7 @@ fn step(
             "the screen"
         });
     }
+    opening.from.get_or_insert(viewport);
     opening.asked = Some(to);
     Step::Ask(to)
 }
@@ -206,6 +272,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_timer_ends_only_its_own_arm() {
+        let mut opening = Some(Opening {
+            arm: 2,
+            ..Opening::new((120, 30))
+        });
+        settle(&mut opening, 1);
+        assert!(opening.is_some());
+        settle(&mut opening, 2);
+        assert!(opening.is_none());
+    }
+
+    #[test]
     fn the_grid_after_the_resize_holds_the_cells_asked() {
         for (width, height) in [(7.8, 17.0), (8.4, 19.5), (10.0, 23.0)] {
             let cell = size(px(width), px(height));
@@ -241,6 +319,75 @@ mod tests {
         room: Option<Size<Pixels>>,
     ) -> Step {
         step(opening, viewport, grid, size(px(10.), px(20.)), room, 1.)
+    }
+
+    #[test]
+    fn a_window_put_back_after_it_fits_asks_again() {
+        // #137 on KWin: the grid held 120 by 30, then `stty size` read 24 79.
+        let mut opening = Opening::new((120, 30));
+        let (from, grid) = (size(px(960.), px(540.)), size(px(800.), px(480.)));
+        let Step::Ask(to) = steps(&mut opening, from, grid, None) else {
+            panic!("asks");
+        };
+        let held = size(px(1205.), px(610.));
+        assert_eq!(steps(&mut opening, to, held, None), Step::Fits);
+        assert_eq!(steps(&mut opening, to, held, None), Step::Wait);
+        assert_eq!(steps(&mut opening, from, grid, None), Step::Again(to));
+        assert_eq!(steps(&mut opening, to, held, None), Step::Fits);
+    }
+
+    #[test]
+    fn a_layout_before_the_second_ask_lands_waits() {
+        let mut opening = Opening::new((120, 30));
+        let (from, grid) = (size(px(960.), px(540.)), size(px(800.), px(480.)));
+        let Step::Ask(to) = steps(&mut opening, from, grid, None) else {
+            panic!("asks");
+        };
+        let held = size(px(1205.), px(610.));
+        assert_eq!(steps(&mut opening, to, held, None), Step::Fits);
+        assert_eq!(steps(&mut opening, from, grid, None), Step::Again(to));
+        for _ in 0..=AGAIN {
+            assert_eq!(steps(&mut opening, from, grid, None), Step::Wait);
+        }
+        assert_eq!(steps(&mut opening, to, held, None), Step::Fits);
+        assert_eq!(steps(&mut opening, from, grid, None), Step::Again(to));
+    }
+
+    #[test]
+    fn a_window_put_back_each_time_ends() {
+        let mut opening = Opening::new((120, 30));
+        let (from, grid) = (size(px(960.), px(540.)), size(px(800.), px(480.)));
+        let Step::Ask(to) = steps(&mut opening, from, grid, None) else {
+            panic!("asks");
+        };
+        let held = size(px(1205.), px(610.));
+        assert_eq!(steps(&mut opening, to, held, None), Step::Fits);
+        for _ in 0..AGAIN {
+            assert_eq!(steps(&mut opening, from, grid, None), Step::Again(to));
+            assert_eq!(steps(&mut opening, to, held, None), Step::Fits);
+        }
+        assert_eq!(
+            steps(&mut opening, from, grid, None),
+            Step::Held("the system")
+        );
+    }
+
+    #[test]
+    fn a_drag_after_it_fits_asks_nothing() {
+        let mut opening = Opening::new((120, 30));
+        let (from, grid) = (size(px(960.), px(540.)), size(px(800.), px(480.)));
+        let Step::Ask(to) = steps(&mut opening, from, grid, None) else {
+            panic!("asks");
+        };
+        assert_eq!(
+            steps(&mut opening, to, size(px(1205.), px(610.)), None),
+            Step::Fits
+        );
+        let dragged = size(px(1100.), px(600.));
+        assert_eq!(
+            steps(&mut opening, dragged, size(px(940.), px(540.)), None),
+            Step::Wait
+        );
     }
 
     #[test]

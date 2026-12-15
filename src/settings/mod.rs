@@ -243,6 +243,9 @@ pub struct Settings {
     pub window_rows: u16,
     /// Where the main window was left.
     pub window_place: Option<Place>,
+    /// The main window was left maximized; written only when so, so a file left unmaximized reads in 0.2.9.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub window_maximized: bool,
 }
 
 /// A display's gpui uuid, and the window's top-left from its origin.
@@ -336,6 +339,7 @@ impl Default for Settings {
             window_columns: 0,
             window_rows: 0,
             window_place: None,
+            window_maximized: false,
         }
     }
 }
@@ -415,7 +419,7 @@ impl Settings {
             );
         }
         if !self.background_image.is_empty() {
-            background_image(&self.background_image)?;
+            full("background_image", &self.background_image)?;
         }
         anyhow::ensure!(!self.font_family.is_empty(), "font_family is empty");
         anyhow::ensure!(
@@ -423,10 +427,10 @@ impl Settings {
             "font_fallbacks holds an empty family"
         );
         if !self.shell.is_empty() {
-            program::console(&program_path(&self.shell)?).context("shell")?;
+            program::form(&self.shell)?;
         }
         if !self.start_folder.is_empty() {
-            start_folder(&self.start_folder)?;
+            full("start_folder", &self.start_folder)?;
         }
         for (at, profile) in self.profiles.iter().enumerate() {
             profile.check()?;
@@ -445,6 +449,34 @@ impl Settings {
         );
         Ok(())
     }
+
+    /// Each value naming a program, folder or picture outside the file, where it differs from `was`, names one that is there; the error names the field.
+    pub fn found(&self, was: &Settings) -> anyhow::Result<()> {
+        if !self.shell.is_empty() && self.shell != was.shell {
+            program::console(&program_path(&self.shell)?).context("shell")?;
+        }
+        if !self.start_folder.is_empty() && self.start_folder != was.start_folder {
+            start_folder(&self.start_folder)?;
+        }
+        if !self.background_image.is_empty() && self.background_image != was.background_image {
+            background_image(&self.background_image)?;
+        }
+        for profile in &self.profiles {
+            if !was.profiles.contains(profile) {
+                profile.found()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `value` of `field` is a full path.
+fn full(field: &str, value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        Path::new(value).is_absolute(),
+        "{field} is {value:?}, not a full path"
+    );
+    Ok(())
 }
 
 /// The background picture: a full path to a file.
@@ -496,10 +528,10 @@ mod program;
 pub use cells::{COLUMNS, ROWS};
 pub use lines::{COMMAND_ROWS, flat, one_line};
 #[cfg(windows)]
-pub use program::{alias, console};
+pub use program::alias;
+pub use program::{console, gone, program_path, program_path_in};
 #[cfg(test)]
 use program::{find, program};
-pub use program::{program_path, program_path_in};
 
 #[cfg(test)]
 mod tests;

@@ -122,7 +122,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.appearance.cells", "Initial size in cells"),
     (
         "et.appearance.cells_hint",
-        "Applies at the next start, instead of the size the window was left at",
+        "Applies at once and at each start, instead of the last window size",
     ),
     ("et.appearance.columns", "Columns"),
     ("et.appearance.rows", "Rows"),
@@ -410,6 +410,17 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.files.dismiss", "Close"),
     ("et.start.failed", "ELYTerminal could not start"),
     ("et.start.quit", "Quit"),
+    ("et.start.open_settings", "Open settings file"),
+    (
+        "et.start.shell_gone",
+        "Shell not found; started the default shell",
+    ),
+    (
+        "et.start.folder_gone",
+        "Start in folder not found; started in Home",
+    ),
+    ("et.profile.failed", "Profile could not start"),
+    ("et.session.failed", "Session could not start"),
     ("et.files.copy_path", "Copy path"),
     ("et.panel.no_folder", "This shell reports no folder."),
     ("et.status.line", "{state}: {said}"),
