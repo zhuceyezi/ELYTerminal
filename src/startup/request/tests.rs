@@ -124,3 +124,19 @@ fn titles_are_preserved_in_an_existing_instance_request() {
     let old: Request = serde_json::from_slice(&old).unwrap();
     assert!(old.title.is_none());
 }
+
+#[test]
+fn noclose_only_holds_an_explicit_command() {
+    assert!(!parse(&["--noclose"]).unwrap().program("/bin/sh").hold);
+    let ordinary = parse(&["-e", "printf", "--noclose"]).unwrap();
+    assert!(!ordinary.program("/bin/sh").hold);
+    assert_eq!(ordinary.program("/bin/sh").args, ["--noclose"]);
+    let held = parse(&["--noclose", "-e", "printf", "hello"]).unwrap();
+    assert!(held.program("/bin/sh").hold);
+    assert!(
+        serde_json::to_value(ordinary)
+            .unwrap()
+            .get("hold")
+            .is_none()
+    );
+}

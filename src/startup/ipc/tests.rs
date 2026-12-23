@@ -68,6 +68,33 @@ fn one_owner_accepts_concurrent_launches_exactly_once() {
 }
 
 #[test]
+fn forwarded_command_keeps_its_pane_after_exit_when_requested() {
+    let directory = Directory::new();
+    let owner = owner(&directory.0);
+    let mut launches = owner.listen().unwrap();
+    let request = Request::parse(
+        ["--noclose", "-e", "/bin/sh", "-c", "exit 0"]
+            .map(Into::into)
+            .to_vec(),
+        std::env::temp_dir(),
+    )
+    .unwrap();
+    assert!(request.program("/bin/sh").hold);
+    thread::scope(|scope| {
+        let caller = scope.spawn(|| acquire(&directory.0, "test", &request));
+        let launch = block_on(launches.next()).unwrap();
+        let program = launch.request.program("/bin/sh");
+        launch.reply.send(Ok(())).unwrap();
+        assert!(matches!(
+            caller.join().unwrap().unwrap(),
+            Instance::Forwarded
+        ));
+        assert!(program.hold);
+        assert_eq!(program.args, ["-c", "exit 0"]);
+    });
+}
+
+#[test]
 fn failed_session_creation_is_reported_to_the_caller() {
     let directory = Directory::new();
     let owner = owner(&directory.0);

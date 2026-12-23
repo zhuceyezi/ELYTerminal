@@ -18,6 +18,8 @@ pub struct Request {
     pub directory: Vec<u8>,
     pub command: Vec<String>,
     pub new_window: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hold: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub activation_token: Option<String>,
@@ -31,11 +33,14 @@ impl Request {
         let mut named_folder = false;
         let mut command = Vec::new();
         let mut new_window = false;
+        let mut hold = false;
         let mut title = None;
         while let Some(argument) = args.next() {
             let bytes = argument.as_bytes();
             if argument == "--new-window" {
                 new_window = true;
+            } else if argument == "--noclose" {
+                hold = true;
             } else if argument == "-T" {
                 ensure!(title.is_none(), "startup: more than one -T");
                 let value = args
@@ -111,6 +116,7 @@ impl Request {
             directory: directory.as_os_str().as_bytes().to_vec(),
             command,
             new_window,
+            hold,
             title,
             activation_token: env::var("XDG_ACTIVATION_TOKEN").ok(),
         };
@@ -160,6 +166,7 @@ impl Request {
             shell,
             args,
             written,
+            hold: written && self.hold,
         }
     }
 

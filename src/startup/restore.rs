@@ -34,6 +34,7 @@ pub(super) fn open(keeps: bool, cx: &mut App) -> anyhow::Result<Option<Task<anyh
         shell: shell.into(),
         args: args.into(),
         written: false,
+        hold: false,
     };
     let started = match launch(
         shell,

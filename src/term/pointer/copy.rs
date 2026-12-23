@@ -6,7 +6,11 @@ use alacritty_terminal::{
 };
 use gpui::{ClipboardItem, Context, Modifiers};
 
-use super::super::{keys, view::TerminalView};
+use super::super::{
+    clipboard::{Place, pasted},
+    keys,
+    view::TerminalView,
+};
 use crate::{keymap, settings::SettingsStore};
 
 impl TerminalView {
@@ -85,12 +89,15 @@ impl TerminalView {
         cx.write_to_clipboard(item);
     }
 
-    /// The clipboard's text, bracketed if asked; under 5522, its types.
+    /// The clipboard's text, bracketed if asked; under 5522, its types; nothing once held.
     pub(in crate::term) fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.kept {
+            return log::debug!("terminal {}: held, so a paste goes nowhere", self.pty.pid);
+        }
         if self.pty.term.lock().mode().contains(TermMode::PASTE_EVENTS) {
             return self.paste_event(cx);
         }
-        match cx.read_from_clipboard().and_then(|item| item.text()) {
+        match (self.loaded(Place::Clipboard, cx)).and_then(|item| pasted(&item, cfg!(windows))) {
             Some(text) => self.guard(text, cx),
             None if cfg!(windows)
                 && self

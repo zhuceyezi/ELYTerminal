@@ -10,7 +10,7 @@
 - 终端右缘的滚动条平时保持细条，指针移到上面或拖动滑块时变宽，与 Windows Terminal 相同；即使程序占用了滚轮，拖动它仍可滚动历史。
 - 各系统上的图片工具都能按正确尺寸显示图片：终端回答以像素计的单元格尺寸 CSI 16 t，Windows 上的 yazi 会询问它。
 - Windows 上，程序跟踪鼠标时，滚轮每格发送一次鼠标上报；终端自身的历史仍按系统设置的行数滚动。高精度滚轮的分段输入累积后上报，Shift 保持原有的本地滚动行为。
-- Windows 上，剪贴板没有文本时，仍向开启括号粘贴的程序发送空粘贴通知，让 OpenCode 等应用自行读取剪贴板中的图片。
+- Windows 上，剪贴板仅有复制的文件而无文本时，粘贴会输入各文件路径（按当前会话 shell 转义并附空格），OSC 5522 也会以 `text/plain` 提供；若路径无法按该 shell 转义（例如 cmd 下的 `%`、`!`、`"` 或控制字符），则不生成文本。无可用文本时，OSC 5522 下的粘贴会列出剪贴板类型，普通粘贴在开启括号粘贴（模式 2004）时发送空粘贴通知，让 OpenCode 等应用自行读取剪贴板中的图片。
 - Windows 上，Shell 留空时按 pwsh、powershell、cmd 顺序查 PATH，启动最先找到的。微软商店 PowerShell 7 的 WindowsApps 应用执行别名可用作 Shell 或配置文件程序；PATH 各目录无同名程序时才计入默认 shell 与 + 旁菜单。
 - 设定的 Shell 找不到时改用默认 shell，起始位置文件夹找不到时改在主目录启动，并弹窗说明且不改写设置；背景图片找不到时忽略，配置文件的程序或文件夹找不到时仅在启动该配置时报错。设置文件损坏导致无法启动时，弹窗提供「打开设置文件」。
 - Windows 上，打字时鼠标指针在窗口上隐藏，直到鼠标移动，与 Windows Terminal 相同；不再随每次按键闪回。
@@ -30,7 +30,7 @@
 - 设置 › 外观 中的终端字体（字体系列和大小，其余在高级里）：字体系列、后备字体、中日韩字体（中文、日文和韩文字符先用它绘制）、大小、100 到 900 的字重（粗体比它重 300，最高 900）、行高和连字。Windows 和 Linux 上可选抗锯齿：默认灰度，与 Windows Terminal 相同；次像素只在窗口不透明时生效。光标平滑移动到新的格子；设置 › 外观 › 高级 › 光标 › 平滑移动 可关掉。
 - 设置 › 外观 › 高级 中的界面字体和字号：任一已安装字体，附示例行，12 到 16 px，作用于每个窗口的界面；终端保留自己的字体。
 - Windows 上，设置 › 通用 › 资源管理器菜单 可为当前用户在文件夹的右键菜单中加入或移除“在 ELYTerminal 中打开”；Windows 11 中它位于“显示更多选项”下。同一个“添加”还把这份程序的文件夹加入用户 `PATH`，于是在资源管理器地址栏输入 `elyterminal .` 会在该文件夹打开会话；“移除”把两者一并去掉。`elyterminal FOLDER` 在各系统上都让第一个会话从 FOLDER 开始；cmd 不接受网络共享作为当前目录，会自行提示并进入 Windows 目录。文件夹也可以写在 `--working-directory`、`-d` 或 `--startingDirectory` 之后，与 xdg-terminal-exec 和 Windows Terminal 的写法相同。
-- 背景不透明度和模糊：macOS 上是 NSVisualEffectView，Windows 上是 acrylic，Windows 11 build 22621 起可按设置 › 外观 › 高级 › 背景材质选云母或云母 Alt，Wayland 上是 `ext_background_effect_v1` 或 `org_kde_kwin_blur`，X11 上是 `_KDE_NET_WM_BLUR_BEHIND_REGION`，KWin 会读它。不透明度从 0% 到 100%，模糊只在低于 100% 时出现。Hyprland 只在自己的 `decoration:blur:enabled` 打开时模糊，而 Omarchy 4.0.4 把它关掉了；要在那里打开，把 `hl.config({ decoration = { blur = { enabled = true } } })` 加到 `~/.config/hypr/looknfeel.lua`。
+- 背景不透明度和模糊：macOS 上是 NSVisualEffectView，Windows 上是 acrylic，Windows 11 build 22621 起可按设置 › 外观 › 高级 › 背景材质选云母或云母 Alt，Wayland 上是 `ext_background_effect_v1` 或 `org_kde_kwin_blur`，X11 上是 `_KDE_NET_WM_BLUR_BEHIND_REGION`，KWin 会读它。不透明度从 0% 到 100%，模糊只在低于 100% 时出现。Windows 11 上，云母和云母 Alt 是基于桌面壁纸着色的不透明材质（窗口失焦时呈纯色）；如需透过窗口看到桌面或后方窗口，请使用亚克力或关闭模糊。Hyprland 只在自己的 `decoration:blur:enabled` 打开时模糊，而 Omarchy 4.0.4 把它关掉了；要在那里打开，把 `hl.config({ decoration = { blur = { enabled = true } } })` 加到 `~/.config/hypr/looknfeel.lua`。
 - 背景图片：在设置 › 外观 › 背景图片 选一张图，按背景不透明度显示，位置由 设置 › 外观 › 高级 › 图片范围 决定：终端列下方，或包括标题栏在内的整个窗口。列头可能让终端比宽度设置更宽，图片跟着终端本身。图片保持原色：设置图片时各列的玻璃为 0，整窗图片会从列中透出。尺寸、位置和重复与 CSS 相同：`cover`、`contain`、`fill`、`auto`，或宽高如 `51% auto`；位置如 `right top` 或 `125% 100%`；重复可选不重复、横向、纵向或两者，`settings.json` 里写作 `no_repeat`、`repeat_x`、`repeat_y` 和 `repeat`。图片不会超出它的区域。渐变盖在图片上：角度以度计，0 朝上并顺时针增加，起点和终点两个颜色，可用 `#rrggbbaa`。图片不透明度 0 到 1；遮罩有开关、角度和 2 到 16 个色标，以及遮罩自身的尺寸和位置（`mask-size`、`mask-position`），按各自 alpha 在图片上渐隐。硬边来自遮罩盒：盒外图片透明，所以让渐变在图片出现的那条边上 alpha 到 0，图片就会柔和地渐显；那条边的色标不透明则会形成硬切。
 - 清屏：Cmd-K 或 Ctrl-Shift-K，清空历史及提示符以上；Windows 清光标以上和 ConPTY。
 - 所有快捷键都可以在 设置 › 快捷键 里更改，见[快捷键](keys.md)。把拷贝设为 Ctrl-C 时，有选区则拷贝，没有选区则把 Ctrl-C 交给程序，与 Windows Terminal 相同。
@@ -45,5 +45,5 @@
 - macOS 上把文件夹拖到应用图标上，会在那里打开会话，应用开着与否都行。
 - 边距设为 0 时，最后一列若有背景色，会延伸到终端右边缘，最后一行若每格都有背景色且不含提示符和 powerline 字形，则延伸到底边缘，与 Ghostty 相同，所以提示符或 nvim 的状态栏不会铺到底边；保持默认背景色的格子则在边缘显示终端的默认背景色。关闭 设置 › 外观 › 高级 › 背景色延伸到边缘 可让所有背景色都只留在格子里。
 - 设置 › 外观 › 高级 › 按行列设置初始大小（默认关闭）让主窗口每次启动时按设定的列数（20 到 500）和行数（5 到 200）调整大小，替代上次留下的像素尺寸，同时保留上次所在的显示器和位置。开启或修改行列会立即调整已打开的窗口，关闭时不调整；若屏幕放不下，则由系统限制大小。
-- `elyterminal [-d FOLDER] -e PROGRAM [ARG...]` 把 PROGRAM 作为第一个会话运行，不加载 shell 集成；程序结束时关闭它的窗格；最后一个窗格关闭会话，最后一个会话关闭窗口。
+- `elyterminal [-d FOLDER] [--noclose] -e PROGRAM [ARG...]` 把 PROGRAM 作为第一个会话运行，不加载 shell 集成；程序结束时关闭它的窗格（最后一个窗格关闭会话，最后一个会话关闭窗口），带 `--noclose` 时保留该窗格并在输出下方写入退出提示行、忽略输入，直到手动关闭（未带 `-e` 时 `--noclose` 不生效）。
 - Windows 上，设置 › 通用 › 默认终端 让不带终端启动的控制台程序（来自「运行」或其他程序）在 ELYTerminal 中打开，仅对当前用户生效；「还原」把选择交还给 Windows。它接管的控制台程序会把 ELYTerminal 的窗口带到前台。Windows 自己的默认终端列表只列出打包应用，ELYTerminal 不在其中。
